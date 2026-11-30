@@ -1,7 +1,7 @@
 # This repository pins the shared secret scan to a commit, so a guard fix in
 # buzzcasting-storage reaches it only when the pin is bumped. This check fails -
 # red scheduled run, notification to the repository's watchers - when the pin is
-# behind the guard's main, and when the two pins disagree. Manual run: Actions ->
+# behind the guard's latest release, and when the two pins disagree. Manual run: Actions ->
 # Guard pin -> Run workflow. Scheduled workflows only run from the default branch.
 name: Guard pin
 
@@ -13,6 +13,6 @@ on:
 jobs:
   guard-pin:
     name: guard pin
-    uses: TouchFlows/buzzcasting-storage/.github/workflows/guard-pin.yml@ccb14185c9799450b2e8710eb586635e2ce8cd97
+    uses: TouchFlows/buzzcasting-storage/.github/workflows/guard-pin.yml@78e6755ae905e42d878c54494d34a26921fe0d26
     with:
-      guard-ref: ccb14185c9799450b2e8710eb586635e2ce8cd97
+      guard-ref: 78e6755ae905e42d878c54494d34a26921fe0d26
