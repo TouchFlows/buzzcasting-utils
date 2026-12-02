@@ -1,7 +1,7 @@
 {
   "name": "buzzcasting-utils",
   "type": "module",
-  "version": "1.14.7",
+  "version": "1.14.8",
   "private": false,
   "packageManager": "pnpm@11.5.2",
   "author": {

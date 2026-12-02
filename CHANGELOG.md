@@ -1,4 +1,16 @@
 
+## v1.14.8
+
+[compare changes](https://github.com/TouchFlows/buzzcasting-utils/compare/v1.14.7...v1.14.8)
+
+### 🩹 Fixes
+
+- **release:** Gate the release push through main's required scan ([d34d02b](https://github.com/TouchFlows/buzzcasting-utils/commit/d34d02b))
+
+### ❤️ Contributors
+
+- Mark Tamis ([@marktamis](https://github.com/marktamis))
+
 ## v1.14.7
 
 [compare changes](https://github.com/TouchFlows/buzzcasting-utils/compare/v1.14.6...v1.14.7)
