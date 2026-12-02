@@ -1,4 +1,4 @@
-import { IMessage } from "..";
+import type { IMessage } from "..";
 
 export function showModal(
   e: MouseEvent,

@@ -1,5 +1,19 @@
 import { CSS } from "../enums";
-const logChannel = new BroadcastChannel("logging");
+
+/**
+ * The channel is created on first use rather than at import time: a module-level
+ * `new BroadcastChannel(...)` throws in any context without the global (older
+ * Safari, workers, SSR/jsdom), taking the whole package import down with it for
+ * callers that never log anything.
+ */
+let logChannel: BroadcastChannel | undefined;
+
+const channel = (): BroadcastChannel | undefined => {
+  if (logChannel === undefined && typeof BroadcastChannel !== "undefined") {
+    logChannel = new BroadcastChannel("logging");
+  }
+  return logChannel;
+};
 
 /**
  * Send Message to worker, don't block the main thread
@@ -10,17 +24,17 @@ const logChannel = new BroadcastChannel("logging");
  */
 
 export const log = async (level: number | string = 0, message: any[]) => {
-  logChannel.postMessage({ action: "log", level, message });
+  channel()?.postMessage({ action: "log", level, message });
 };
 
 export const logging = {
   add: (level: number | string) =>
-    logChannel.postMessage({ action: "add", level }),
-  clear: () => logChannel.postMessage({ action: "delete" }),
+    channel()?.postMessage({ action: "add", level }),
+  clear: () => channel()?.postMessage({ action: "delete" }),
   delete: (level: number | string) =>
-    logChannel.postMessage({ action: "delete", level }),
+    channel()?.postMessage({ action: "delete", level }),
   list: () =>
-    logChannel.postMessage({
+    channel()?.postMessage({
       action: "list",
       message: ["%capp%c %clogging", CSS.APP, CSS.NONE, CSS.OK],
     }),

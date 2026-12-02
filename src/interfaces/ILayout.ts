@@ -1,8 +1,8 @@
 export interface ILayout {
-  sections: Object | ILayoutSections;
+  sections: object | ILayoutSections;
   slide: ILayoutSlide;
-  widgets: Object | ILayoutWidgets;
-  zones: Object | ILayoutZones;
+  widgets: object | ILayoutWidgets;
+  zones: object | ILayoutZones;
 }
 
 export interface ILayoutSections {

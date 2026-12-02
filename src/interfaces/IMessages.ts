@@ -1,4 +1,4 @@
-import { IDynamics } from "./IDynamics";
+import type { IDynamics } from "./IDynamics";
 
 /**
  * Messages

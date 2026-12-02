@@ -38,7 +38,7 @@ export interface ID3Map {
 export interface ID3Options {
 	colors: string[]
 	pie?: ID3Pie
-	map?:ID3Map
+	map?: ID3Map
 	legend?: ID3Legend
 	bubbles?: ID3Bubbles
 	dimensions?: {

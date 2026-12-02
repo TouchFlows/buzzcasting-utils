@@ -1,12 +1,9 @@
 export function getParameterByName(key: string) {
-	const match = RegExp(`[?&]${key}=([^&]*)`).exec(window.location.search)
+	const match = new RegExp(`[?&]${key}=([^&]*)`).exec(window.location.search)
 	return (match && decodeURIComponent(match[1].replace(/\+/g, ' '))) || null
 }
-export const getQueryParam = (param: string) => {
-	const params = new Proxy(new URLSearchParams(window.location.search), {
-		// @ts-ignore
-		get: (searchParams, prop) => searchParams.get(prop),
-	})
-	// @ts-ignore
-	return params[param]
-}
+
+/* `URLSearchParams.get` already answers exactly what the old Proxy wrapper
+ * did - a string or null - without allocating a Proxy on every call. */
+export const getQueryParam = (param: string): string | null =>
+	new URLSearchParams(window.location.search).get(param)

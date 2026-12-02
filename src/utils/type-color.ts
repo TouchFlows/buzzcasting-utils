@@ -1,5 +1,5 @@
 import { API, CSS } from "../enums";
-import { IQuery } from "../interfaces";
+import type { IQuery } from "../interfaces";
 
 export const typeCss = (query: IQuery | undefined): string => {
 	switch (query?.type) {

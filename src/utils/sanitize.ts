@@ -11,11 +11,14 @@ export function sanitize(messages: IMessage[]): IMessage[] {
       message.content =
         "License suspended, please contact your Sales Representative to restore service";
     } else {
+      // The capturing groups are kept because this regex predates the rule and
+      // what a stripped link leaves behind is depended on downstream.
       message.content =
         message.content?.replace(
+          // eslint-disable-next-line regexp/no-misleading-capturing-group
           /(https?:\/\/)?([\da-z.-]+)\.([a-z.]{2,6})([/\w .-]*)((\?.*)?)/g,
           ""
-        ) || ""; /* eslint-disable-line regexp/no-misleading-capturing-group */
+        ) || "";
     }
 
     /* `!== null` let a payload with no sender field at all through to

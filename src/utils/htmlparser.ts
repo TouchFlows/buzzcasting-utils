@@ -84,20 +84,20 @@ export const HTMLtoXML = (html: string) => {
   let results = "";
 
   HTMLParser(html, {
-    start: function (tag: string, attrs: any[], _unary: any) {
-      results += "<" + tag;
+    start (tag: string, attrs: any[], _unary: any) {
+      results += `<${tag}`;
 
       for (let i = 0; i < attrs.length; i++)
-        results += ` ${attrs[i].name}="${attrs[i].escaped}"`;
+        { results += ` ${attrs[i].name}="${attrs[i].escaped}"`; }
       results += ">";
     },
-    end: function (tag: string) {
+    end (tag: string) {
       results += `</${tag}>`;
     },
-    chars: function (text: string) {
+    chars (text: string) {
       results += text;
     },
-    comment: function (text: string) {
+    comment (text: string) {
       results += `<!-- ${text} -->`;
     },
   });
@@ -113,18 +113,21 @@ export const HTMLtoDOM = (html: string, doc: any) => {
   const structure = { link: "head", base: "head" };
 
   if (!doc) {
-    if (typeof doc != "undefined") doc = new Document();
+    if (typeof doc != "undefined") { doc = new Document();
+}
     else if (
       typeof document != "undefined" &&
       document.implementation &&
       document.implementation.createDocument
-    )
+    ) {
       doc = document.implementation.createDocument("", "", null);
-  } else
+}
+  } else {
     doc =
       doc.ownerDocument ||
       (doc.getOwnerDocument && doc.getOwnerDocument()) ||
       doc;
+}
 
   const elems: any[] = [],
     documentElement =
@@ -133,7 +136,7 @@ export const HTMLtoDOM = (html: string, doc: any) => {
 
   // If we're dealing with an empty document then we
   // need to pre-populate it with the HTML document structure
-  if (!documentElement && doc.createElement)
+  if (!documentElement && doc.createElement) {
     (function () {
       const html = doc.createElement("html");
       const head = doc.createElement("head");
@@ -142,11 +145,13 @@ export const HTMLtoDOM = (html: string, doc: any) => {
       html.appendChild(doc.createElement("body"));
       doc.appendChild(html);
     })();
+}
 
   // Find all the unique elements
-  if (doc.getElementsByTagName)
+  if (doc.getElementsByTagName) {
 		//@ts-ignore
-    for (let i in one) one[i] = doc.getElementsByTagName(i)[0];
+    for (const i in one) { one[i] = doc.getElementsByTagName(i)[0]; }
+}
 
   // If we're working with a document, inject contents into
   // the body element
@@ -154,7 +159,7 @@ export const HTMLtoDOM = (html: string, doc: any) => {
   let curParentNode = one.body;
 
   HTMLParser(html, {
-    start: function (tagName: string, attrs: any[], unary: any) {
+    start (tagName: string, attrs: any[], unary: any) {
       // If it's a pre-built element, then we can ignore
       // its construction
 			//@ts-ignore
@@ -169,30 +174,30 @@ export const HTMLtoDOM = (html: string, doc: any) => {
 
       const elem = doc.createElement(tagName);
 
-      for (let attr in attrs)
-        elem.setAttribute(attrs[attr].name, attrs[attr].value);
+      for (const attr in attrs)
+        { elem.setAttribute(attrs[attr].name, attrs[attr].value); }
       //@ts-ignore
       if (structure[tagName] && typeof one[structure[tagName]] != "boolean")
 				//@ts-ignore
-        one[structure[tagName]].appendChild(elem);
+        { one[structure[tagName]].appendChild(elem); }
       else if (curParentNode && curParentNode.appendChild)
-        curParentNode.appendChild(elem);
+        { curParentNode.appendChild(elem); }
 
       if (!unary) {
         elems.push(elem);
         curParentNode = elem;
       }
     },
-    end: function (_tag: string) {
+    end (_tag: string) {
       elems.length -= 1;
 
       // Init the new parentNode
       curParentNode = elems[elems.length - 1];
     },
-    chars: function (text: string) {
+    chars (text: string) {
       curParentNode.appendChild(doc.createTextNode(text));
     },
-    comment: function (_text: string) {
+    comment (_text: string) {
       // create comment node
     },
   });
@@ -201,19 +206,19 @@ export const HTMLtoDOM = (html: string, doc: any) => {
 };
 
 const makeMap = (str: string) => {
-  let obj = {},
+  const obj = {},
     items: string[] = str.split(",");
   // @ts-ignore
-  for (let i: number = 0; i < items.length; i++) obj[items[i]] = true;
+  for (let i: number = 0; i < items.length; i++) { obj[items[i]] = true; }
   return obj;
 };
 
 // Regular Expressions for parsing tags and attributes
 const startTag =
-    /^<([-A-Za-z0-9_]+)((?:\s+[a-zA-Z_:][-a-zA-Z0-9_:.]*(?:\s*=\s*(?:(?:"[^"]*")|(?:'[^']*')|[^>\s]+))?)*)\s*(\/?)>/,
-  endTag = /^<\/([-A-Za-z0-9_]+)[^>]*>/,
+    /^<([-\w]+)((?:\s+[a-z_:][-\w:.]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^>\s]+))?)*)\s*(\/?)>/i,
+  endTag = /^<\/([-\w]+)[^>]*>/,
   attr =
-    /([a-zA-Z_:][-a-zA-Z0-9_:.]*)(?:\s*=\s*(?:(?:"((?:\\.|[^"])*)")|(?:'((?:\\.|[^'])*)')|([^>\s]+)))?/g;
+    /([a-z_:][-\w:.]*)(?:\s*=\s*(?:"((?:\\.|[^"])*)"|'((?:\\.|[^'])*)'|([^>\s]+)))?/gi;
 
 // Empty Elements - HTML 5
 const empty = makeMap(
@@ -247,11 +252,8 @@ const special = makeMap("script,style");
 // };
 
 export const HTMLParser = (html: any, handler: any): void => {
-  let index,
-    chars,
-    match,
-    stack: any[] = [],
-    last = html;
+  let index, chars, match, last = html;
+  const stack: any[] = [];
   // @ts-ignore
   // stack.last = function () {
   //   return this[this.length - 1];
@@ -260,16 +262,20 @@ export const HTMLParser = (html: any, handler: any): void => {
   const parseEndTag = (_tag?: string, tagName?: string) => {
     let pos: number;
     // If no tag name is provided, clean shop
-    if (!tagName) pos = 0;
+    if (!tagName) { pos = 0;
+}
     // Find the closest opened tag of the same type
-    else
-      for (pos = stack.length - 1; pos >= 0; pos--)
-        if (stack[pos] == tagName) break;
+    else {
+      for (pos = stack.length - 1; pos >= 0; pos--) {
+        if (stack[pos] === tagName) { break; }
+}
+}
 
     if (pos >= 0) {
       // Close all the open elements, up the stack
-      for (let i = stack.length - 1; i >= pos; i--)
-        if (handler.end) handler.end(stack[i]);
+      for (let i = stack.length - 1; i >= pos; i--) {
+        if (handler.end) { handler.end(stack[i]); }
+}
 
       // Remove the open elements from the stack
       stack.length = pos;
@@ -281,21 +287,21 @@ export const HTMLParser = (html: any, handler: any): void => {
 
     // Make sure we're not in a script or style element
     // @ts-ignore
-    // 
+    //
     // if (!stack.last() || !special[stack.last()]) {
     if (!stack.at(-1) || !special[stack.at(-1)]) {
       // Comment
-      if (html.indexOf("<!--") == 0) {
+      if (html.indexOf("<!--") === 0) {
         index = html.indexOf("-->");
 
         if (index >= 0) {
-          if (handler.comment) handler.comment(html.substring(4, index));
+          if (handler.comment) { handler.comment(html.substring(4, index)); }
           html = html.substring(index + 3);
           chars = false;
         }
 
         // end tag
-      } else if (html.indexOf("</") == 0) {
+      } else if (html.indexOf("</") === 0) {
         match = html.match(endTag);
 
         if (match) {
@@ -305,7 +311,7 @@ export const HTMLParser = (html: any, handler: any): void => {
         }
 
         // start tag
-      } else if (html.indexOf("<") == 0) {
+      } else if (html.indexOf("<") === 0) {
         match = html.match(startTag);
 
         if (match) {
@@ -318,22 +324,22 @@ export const HTMLParser = (html: any, handler: any): void => {
       if (chars) {
         index = html.indexOf("<");
 
-        let text = index < 0 ? html : html.substring(0, index);
+        const text = index < 0 ? html : html.substring(0, index);
         html = index < 0 ? "" : html.substring(index);
 
-        if (handler.chars) handler.chars(text);
+        if (handler.chars) { handler.chars(text); }
       }
     } else {
       // @ts-ignore
       html = html.replace(
 				//@ts-ignore
-        new RegExp("([\\s\\S]*?)</" + stack.at(-1) + "[^>]*>"),
-        function (_all: any, text: string) {
+        new RegExp(`([\\s\\S]*?)</${stack.at(-1)}[^>]*>`),
+        (_all: any, text: string) => {
           text = text.replace(
-            /<!--([\s\S]*?)-->|<!\[CDATA\[([\s\S]*?)]]>/g,
+            /<!--([\s\S]*?)-->|<!\[CDATA\[([\s\S]*?)\]\]>/g,
             "$1$2"
           );
-          if (handler.chars) handler.chars(text);
+          if (handler.chars) { handler.chars(text); }
 
           return "";
         }
@@ -342,7 +348,10 @@ export const HTMLParser = (html: any, handler: any): void => {
       parseEndTag("", stack.at(-1));
     }
 
-    if (html == last) throw "Parse Error: " + html;
+    // Upstream throws a string here; kept as-is so existing callers that match
+    // on the message keep working.
+    // eslint-disable-next-line no-throw-literal
+    if (html === last) { throw `Parse Error: ${html}`; }
     last = html;
   }
 
@@ -361,21 +370,21 @@ export const HTMLParser = (html: any, handler: any): void => {
       }
     }
     // @ts-ignore
-    if (closeSelf[tagName] && stack.at(-1) == tagName) {
+    if (closeSelf[tagName] && stack.at(-1) === tagName) {
       parseEndTag("", tagName);
     }
 
     // @ts-ignore
     unary = empty[tagName] || !!unary;
 
-    if (!unary) stack.push(tagName);
+    if (!unary) { stack.push(tagName); }
 
     if (handler.start) {
       const attrs: any[] = [];
 
       rest.replace(attr, function (_match: any, name: string) {
         // @ts-ignore
-        let value = arguments[2]
+        const value = arguments[2]
           ? arguments[2]
           : arguments[3]
           ? arguments[3]
@@ -387,13 +396,13 @@ export const HTMLParser = (html: any, handler: any): void => {
           : "";
 
         attrs.push({
-          name: name,
-          value: value,
+          name,
+          value,
           escaped: value.replace(/(^|[^\\])"/g, '$1\\"'), //"
         });
       });
 
-      if (handler.start) handler.start(tagName, attrs, unary);
+      if (handler.start) { handler.start(tagName, attrs, unary); }
     }
   }
 };

@@ -1,4 +1,4 @@
-import { IItemData } from "./IItemData";
+import type { IItemData } from "./IItemData";
 
 /**
  * Cloud

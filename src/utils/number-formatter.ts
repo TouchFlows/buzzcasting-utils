@@ -1,21 +1,10 @@
+import { formatWithPrefix, SI_PREFIXES } from "./si-prefix";
+
+/**
+ * SI-prefix abbreviation ("G" for billions) used by the hashtag/dynamics tables.
+ * Kept as its own exported name because callers import it alongside
+ * `intToString` for a different field style.
+ */
 export function numberFormatter(num: number, digits: number) {
-  const si = [
-    { value: 1, symbol: "" },
-    { value: 1e3, symbol: "k" },
-    { value: 1e6, symbol: "M" },
-    { value: 1e9, symbol: "G" },
-    { value: 1e12, symbol: "T" },
-    { value: 1e15, symbol: "P" },
-    { value: 1e18, symbol: "E" },
-    { value: 1e21, symbol: "Z" },
-    { value: 1e24, symbol: "Y" },
-  ];
-  const rx = /\.0+$|(\.\d*[1-9])0+$/;
-  let i;
-  for (i = si.length - 1; i > 0; i--) {
-    if (num >= si[i].value) {
-      break;
-    }
-  }
-  return (num / si[i].value).toFixed(digits).replace(rx, "$1") + si[i].symbol;
+  return formatWithPrefix(num, digits, SI_PREFIXES);
 }

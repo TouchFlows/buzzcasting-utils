@@ -1,6 +1,5 @@
 import type { ICloud, IDashboards, IImages, IMessages, IPreferences, IPresentations, IQuery, ISeries, ISlides, IWidgets } from ".";
 
-
 /**
  * API Response
  */

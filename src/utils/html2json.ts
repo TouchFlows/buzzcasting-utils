@@ -10,8 +10,8 @@ function q(v) {
 function removeDOCTYPE(html: string) {
   return html
     .replace(/<\?xml.*\?>\n/, "")
-    .replace(/<!doctype.*\>\n/, "")
-    .replace(/<!DOCTYPE.*\>\n/, "");
+    .replace(/<!doctype.*>\n/, "")
+    .replace(/<!DOCTYPE.*>\n/, "");
 }
 
 export const html2json = (html: string) => {
@@ -23,23 +23,23 @@ export const html2json = (html: string) => {
     child: [],
   };
   HTMLParser(html, {
-    start: function (tag: string, attrs: any[], unary: any) {
+    start (tag: string, attrs: any[], unary: any) {
       //debug(tag, attrs, unary)
       // node for this element
-      let node = {
+      const node = {
         node: "element",
-        tag: tag,
+        tag,
       };
       if (attrs.length !== 0) {
         // @ts-ignore
-        node.attr = attrs.reduce(function (pre, attr) {
-          let name: string = attr.name;
+        node.attr = attrs.reduce((pre, attr) => {
+          const name: string = attr.name;
           let value: any = attr.value;
           //let flat: boolean = true
 
           // has multi attributes
           // make it array of attribute
-          if (value.match(/ /)) {
+          if (/ /.test(value)) {
             if (
               !["title", "transform", "viewBox", "widget"].includes(attr.name)
             ) {
@@ -81,12 +81,12 @@ export const html2json = (html: string) => {
         bufArray.unshift(node);
       }
     },
-    end: function (tag: any) {
+    end (tag: any) {
       //debug(tag)
       // merge into parent tag
       //@ts-ignore
       const node = bufArray.shift();
-      if (node.tag !== tag) console.error("invalid state: mismatch end tag");
+      if (node.tag !== tag) { console.error("invalid state: mismatch end tag"); }
 
       if (bufArray.length === 0) {
         //@ts-ignore
@@ -101,11 +101,11 @@ export const html2json = (html: string) => {
       }
     },
     //@ts-ignore
-    chars: function (text) {
+    chars (text) {
       //debug(text)
-      let node = {
+      const node = {
         node: "text",
-        text: text,
+        text,
       };
       if (bufArray.length === 0) {
         //@ts-ignore
@@ -120,11 +120,11 @@ export const html2json = (html: string) => {
       }
     },
     //@ts-ignore
-    comment: function (text) {
+    comment (text) {
       //debug(text)
       const node = {
         node: "comment",
-        text: text,
+        text,
       };
       //@ts-ignore
       const parent = bufArray[0];
@@ -160,7 +160,7 @@ export const json2html = (json: any) => {
   if (json.child) {
     child = json.child
       //@ts-ignore
-      .map(function (c) {
+      .map((c) => {
         return json2html(c);
       })
       .join("");
@@ -169,18 +169,18 @@ export const json2html = (json: any) => {
   let attr: string = "";
   if (json.attr) {
     attr = Object.keys(json.attr)
-      .map(function (key) {
+      .map((key) => {
         let value = json.attr[key];
-        if (Array.isArray(value)) value = value.join(" ");
+        if (Array.isArray(value)) { value = value.join(" "); }
         return `${key}=${q(value)}`;
       })
       .join(" ");
-    if (attr !== "") attr = ` ${attr}`;
+    if (attr !== "") { attr = ` ${attr}`; }
   }
 
   if (json.node === "element") {
-    let tag: string = json.tag;
-    if (empty.indexOf(tag) > -1) {
+    const tag: string = json.tag;
+    if (empty.includes(tag)) {
       // empty element
       return `<${json.tag}${attr}/>`;
     }

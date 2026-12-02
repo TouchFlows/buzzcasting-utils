@@ -1,6 +1,6 @@
-import { ICloud } from "../interfaces/ICloud";
-import { IGraph } from "../interfaces/IGraph";
-import { ISeries } from "../interfaces/ISeries";
+import type { ICloud } from "../interfaces/ICloud";
+import type { IGraph } from "../interfaces/IGraph";
+import type { ISeries } from "../interfaces/ISeries";
 
 /**
  * Normalizes an ISeries response into the unified IGraph shape.
@@ -20,11 +20,11 @@ export const seriesToGraph = (series: ISeries): IGraph => ({
   topic: series.topic,
   title: series.title,
   timestamp: series.timestamp,
-  items: ((series.items as unknown as Array<{ name?: string; label?: string; color?: string; data?: Array<{ timestamp?: number; count: number }> }>) ?? []).map(item => ({
+  items: ((series.items as unknown as Array<{ name?: string; label?: string; color?: string; data?: Array<{ timestamp?: number; count: number }> }>) ?? []).map((item) => ({
     name: item.name,
     label: item.label,
     color: item.color,
-    points: (item.data ?? []).map(point => ({ x: point.timestamp, y: point.count })),
+    points: (item.data ?? []).map((point) => ({ x: point.timestamp, y: point.count })),
   })),
 });
 
@@ -37,7 +37,7 @@ export const cloudToGraph = (cloud: ICloud): IGraph => ({
   items: [
     {
       name: "labels",
-      points: (cloud.labels ?? []).map(label => ({ x: label.label, y: label.count, label: label.label })),
+      points: (cloud.labels ?? []).map((label) => ({ x: label.label, y: label.count, label: label.label })),
     },
   ],
 });

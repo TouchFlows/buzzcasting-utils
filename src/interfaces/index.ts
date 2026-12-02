@@ -1,6 +1,6 @@
-import { ICloud } from "./ICloud";
-import { IMessages } from "./IMessages";
-import { ISeries } from "./ISeries";
+import type { ICloud } from "./ICloud";
+import type { IMessages } from "./IMessages";
+import type { ISeries } from "./ISeries";
 
 export * from "./IApiResponse";
 export * from "./ICloud";

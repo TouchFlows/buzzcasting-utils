@@ -1,4 +1,4 @@
-import { IWidget } from "./IWidgets";
+import type { IWidget } from "./IWidgets";
 
 export interface IDashboards {
   dashboards: IDashboard[];

@@ -1,4 +1,4 @@
-import { IShowLegend } from "./IShow";
+import type { IShowLegend } from "./IShow";
 
 export interface ILegend {
   key: ILegendKey;

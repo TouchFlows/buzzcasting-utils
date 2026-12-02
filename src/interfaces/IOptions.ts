@@ -1,18 +1,18 @@
-import { IAnimation } from "./IAnimation";
-import { IBubbles } from "./IBubbles";
-import { ICardImage } from "./ICardImage";
-import { ICardsGrid } from "./ICatrdsGrid";
-import { IConfig } from "./IConfig";
-import { ICssCard, ICssContents, ICssCloud, ICssSeries } from "./ICss";
-import { IDate, IDateFormat, ITime } from "./IDateTime";
-import { IDimensions } from "./IDimensions";
-import { IGlobe } from "./IGlobe";
-import { IGraphStyle } from "./IGraphStyle";
-import { IGridLayout } from "./IGridLayout";
-import { ILegend } from "./ILegend";
-import { IPie } from "./IPie";
-import { IShowCard, IShowCloud, IShowSeries } from "./IShow";
-import { IWords } from "./IWords";
+import type { IAnimation } from "./IAnimation";
+import type { IBubbles } from "./IBubbles";
+import type { ICardImage } from "./ICardImage";
+import type { ICardsGrid } from "./ICatrdsGrid";
+import type { IConfig } from "./IConfig";
+import type { ICssCard, ICssContents, ICssCloud, ICssSeries } from "./ICss";
+import type { IDate, IDateFormat, ITime } from "./IDateTime";
+import type { IDimensions } from "./IDimensions";
+import type { IGlobe } from "./IGlobe";
+import type { IGraphStyle } from "./IGraphStyle";
+import type { IGridLayout } from "./IGridLayout";
+import type { ILegend } from "./ILegend";
+import type { IPie } from "./IPie";
+import type { IShowCard, IShowCloud, IShowSeries } from "./IShow";
+import type { IWords } from "./IWords";
 
 export interface ICardOptions {
   animation?: IAnimation;

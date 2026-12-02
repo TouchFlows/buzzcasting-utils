@@ -50,8 +50,8 @@ export class Snowflake {
     timestamp?: Date | number;
     shard_id?: number;
   } = {}): string {
-    if (timestamp instanceof Date) timestamp = timestamp.valueOf();
-    else timestamp = new Date(timestamp).valueOf();
+    if (timestamp instanceof Date) { timestamp = timestamp.valueOf(); }
+    else { timestamp = new Date(timestamp).valueOf(); }
 
     // tslint:disable:no-bitwise
     let result = (BigInt(timestamp) - BigInt(Snowflake.EPOCH)) << BigInt(22);
@@ -78,13 +78,13 @@ export class Snowflake {
   }
 
   static isValid(snowflake: string) {
-    if (!/^[\d]{19}$/.test(snowflake)) {
+    if (!/^\d{19}$/.test(snowflake)) {
       return false;
     }
     try {
       Snowflake.parse(snowflake);
       return true;
-    } catch (e) {
+    } catch {
       return false;
     }
   }
@@ -102,7 +102,7 @@ export class Snowflake {
     start: number,
     length?: number
   ): number {
-    return parseInt(
+    return Number.parseInt(
       length
         ? Snowflake.binary(snowflake).substring(start, start + length)
         : Snowflake.binary(snowflake).substring(start),
@@ -129,9 +129,9 @@ export class Snowflake {
 
 /**
  * Resolvable value types for a valid Snowflake.
- * * string
- * * number
- * * bigint
+ * string
+ * number
+ * bigint
  * @type {SnowflakeResolvable}
  */
 

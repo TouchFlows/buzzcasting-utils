@@ -8,7 +8,7 @@ export const countWords = (content: string) => {
   const cleaned = content
     .replace(/\n/g, " ") // Replace newlines with spaces
     .toLowerCase() // Normalize to lowercase
-    .replace(/['";:,.???\-!??]+/g, "") // Remove problematic punctuation
+    .replace(/['";:,.?\-!]+/g, "") // Remove problematic punctuation
     .replace(/\s{2,}/g, " ") // Consolidate spaces
     .trim(); // Trim leading/trailing whitespace
 

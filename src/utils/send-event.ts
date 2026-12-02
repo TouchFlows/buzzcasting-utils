@@ -4,7 +4,7 @@ export const sendEvent = (
   target: "window" | "document" = "window"
 ) => {
   const ev = new CustomEvent(name, {
-    detail: detail,
+    detail,
     bubbles: true,
     cancelable: true,
     composed: true,

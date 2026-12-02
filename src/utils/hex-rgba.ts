@@ -1,8 +1,8 @@
 const removeHash = (hex: string) =>
   hex.charAt(0) === "#" ? hex.slice(1) : hex;
 
-type hexObject = { r: string; g: string; b: string; a: string };
-type decimalObject = { r: number; g: number; b: number; a: number };
+interface hexObject { r: string; g: string; b: string; a: string }
+interface decimalObject { r: number; g: number; b: number; a: number }
 
 const parseHex = (nakedHex: string) => {
   const isShort = nakedHex.length === 3 || nakedHex.length === 4;
@@ -31,7 +31,7 @@ const parseHex = (nakedHex: string) => {
   };
 };
 
-const hexToDecimal = (hex: string): number => parseInt(hex, 16);
+const hexToDecimal = (hex: string): number => Number.parseInt(hex, 16);
 
 const hexesToDecimals = ({ r, g, b, a }: hexObject) => ({
   r: hexToDecimal(r),
@@ -40,7 +40,10 @@ const hexesToDecimals = ({ r, g, b, a }: hexObject) => ({
   a: +(hexToDecimal(a) / 255).toFixed(2),
 });
 
-const isNumeric = (n: any) => !isNaN(parseFloat(n)) && isFinite(n); // eslint-disable-line no-restricted-globals, max-len
+/* `isFinite` (not `Number.isFinite`) is deliberate: callers pass the alpha as a
+ * string ("0.5"), which `Number.isFinite` rejects. */
+// eslint-disable-next-line unicorn/prefer-number-properties
+const isNumeric = (n: any) => !Number.isNaN(Number.parseFloat(n)) && isFinite(n);
 
 const formatRgb = (decimalObject: decimalObject, parameterA: any) => {
   const { r, g, b, a: parsedA } = decimalObject;
@@ -54,9 +57,9 @@ const formatRgb = (decimalObject: decimalObject, parameterA: any) => {
  *
  * If you specify an alpha value, you'll get a rgba() value instead.
  *
- * @param The hex value to convert. ('123456'. '#123456', ''123', '#123')
- * @param An alpha value to apply. (optional) ('0.5', '0.25')
- * @return An rgb or rgba value. ('rgb(11, 22, 33)'. 'rgba(11, 22, 33, 0.5)')
+ * @param hex The hex value to convert. ('123456', '#123456', '123', '#123')
+ * @param a An alpha value to apply. (optional) ('0.5', '0.25')
+ * @returns An rgb or rgba value. ('rgb(11, 22, 33)', 'rgba(11, 22, 33, 0.5)')
  */
 const hexToRgba = (hex: string, a = "") => {
   const hashlessHex: string = removeHash(hex);
