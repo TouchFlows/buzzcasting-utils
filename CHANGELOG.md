@@ -1,4 +1,43 @@
 
+## v1.14.5
+
+[compare changes](https://github.com/TouchFlows/buzzcasting-utils/compare/v1.14.4...v1.14.5)
+
+### 🩹 Fixes
+
+- **utils:** Share one SI-prefix table and stop throwing at import time ([e866a56](https://github.com/TouchFlows/buzzcasting-utils/commit/e866a56))
+
+### 📖 Documentation
+
+- **release:** Write down the consumer age-gate rule ([eca98e0](https://github.com/TouchFlows/buzzcasting-utils/commit/eca98e0))
+
+### 📦 Build
+
+- Regenerate dist for the per-module declaration output ([dfeeff1](https://github.com/TouchFlows/buzzcasting-utils/commit/dfeeff1))
+
+### 🏡 Chore
+
+- **ci:** Repin the secret-scan guard to v4.2.2 ([26b2136](https://github.com/TouchFlows/buzzcasting-utils/commit/26b2136))
+- **ci:** Pin the guard-pin workflow to v4.2.2 ([872fdfe](https://github.com/TouchFlows/buzzcasting-utils/commit/872fdfe))
+- **ci:** Pin the guard to v4.2.3 and watch its 06:17 slot ([5f90097](https://github.com/TouchFlows/buzzcasting-utils/commit/5f90097))
+- **lint:** Make eslint runnable and gate on correctness, not whitespace ([ddf83fc](https://github.com/TouchFlows/buzzcasting-utils/commit/ddf83fc))
+
+### 🤖 CI
+
+- Scan the commits each push publishes ([181d290](https://github.com/TouchFlows/buzzcasting-utils/commit/181d290))
+- Pin the shared secret scan to b07003a ([721538a](https://github.com/TouchFlows/buzzcasting-utils/commit/721538a))
+- Bump the guard pin to adf3628 and check it stays current ([bbd17bd](https://github.com/TouchFlows/buzzcasting-utils/commit/bbd17bd))
+- Bump the shared secret-scan pin to c1cf66a ([9cfea89](https://github.com/TouchFlows/buzzcasting-utils/commit/9cfea89))
+- Bump the shared guard pin to ccb1418 ([2d0379f](https://github.com/TouchFlows/buzzcasting-utils/commit/2d0379f))
+- Bump the shared secret-scan pin to buzzcasting-storage 4.2.0 ([e5a93ad](https://github.com/TouchFlows/buzzcasting-utils/commit/e5a93ad))
+- Bump the shared secret-scan pin to b376f07 ([14f2dcc](https://github.com/TouchFlows/buzzcasting-utils/commit/14f2dcc))
+- Pin the shared secret scan to the v4.2.1 release ([16e1464](https://github.com/TouchFlows/buzzcasting-utils/commit/16e1464))
+- Gate on lint and align the workflows with the current actions ([7ae1b1a](https://github.com/TouchFlows/buzzcasting-utils/commit/7ae1b1a))
+
+### ❤️ Contributors
+
+- Mark Tamis ([@marktamis](https://github.com/marktamis))
+
 ## v1.14.4
 
 [compare changes](https://github.com/TouchFlows/buzzcasting-utils/compare/v1.14.3...v1.14.4)
