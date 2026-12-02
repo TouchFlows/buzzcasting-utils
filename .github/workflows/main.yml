@@ -2,18 +2,32 @@ name: Main
 
 on: [push, pull_request]
 
+# A newer push to the same branch makes the run in flight obsolete; without this
+# every push kept its own run (and its own install) until it finished.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
 jobs:
   main:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v4
         with:
           version: 11.5.2
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
-          cache: 'pnpm'
+          node-version: 24
+          cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # `lint` only checks here. It used to not exist as a gate at all: the
+      # script ran `eslint . --fix`, which would have rewritten files in CI
+      # rather than failing, and eslint itself was not a declared dependency.
+      - run: pnpm run lint
       - run: pnpm run build
       - run: pnpm run test
