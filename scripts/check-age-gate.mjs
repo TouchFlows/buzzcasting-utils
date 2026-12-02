@@ -1,0 +1,305 @@
+#!/usr/bin/env node
+/**
+ * check-age-gate.mjs - keep pnpm's release-age exemptions honest.
+ *
+ * pnpm rejects a resolved version published less than `minimumReleaseAge`
+ * (24 h by default) ago. A repo that consumes a first-party release has to
+ * exempt that exact version in pnpm-workspace.yaml, and pnpm's own list
+ * handling has two traps:
+ *
+ *   - several entries for the same package are collapsed to the first one, so
+ *     appending a second line is ignored and the gate still fails (pnpm 11.5.2
+ *     appends; 11.22.0 and later merge the two into one `a || b` entry);
+ *   - entries are never dropped on their own, so a stale exemption keeps a
+ *     release-age hole open long after its version left the lockfile.
+ *
+ * This asks pnpm itself which lockfile entries fail the gate (no policy is
+ * re-implemented here, and `--lockfile-only` means no node_modules work), then
+ * compares that against pnpm-workspace.yaml. When they disagree it prints the
+ * exact block to write and exits 1.
+ *
+ * Usage:
+ *   node scripts/check-age-gate.mjs [repoDir]
+ *
+ * Exit codes:
+ *   0  every entry inside the release-age window is exempted, nothing stale
+ *   1  the workspace file and the lockfile disagree (fix printed)
+ *   2  the check could not run (no pnpm, no workspace file, stale lockfile)
+ *
+ * This file is copied into every pnpm repo; buzzcasting-storage/scripts holds
+ * the canonical version. Keep the copies identical.
+ */
+
+import { existsSync, readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import path from 'node:path'
+
+const EXIT_OK = 0
+const EXIT_MISMATCH = 1
+const EXIT_UNUSABLE = 2
+
+const repoDir = path.resolve(process.argv[2] ?? process.cwd())
+const workspaceFile = path.join(repoDir, 'pnpm-workspace.yaml')
+const lockfile = path.join(repoDir, 'pnpm-lock.yaml')
+const repoName = path.basename(repoDir)
+
+if (!existsSync(workspaceFile) || !existsSync(lockfile)) {
+  console.error(
+    `check-age-gate: ${repoName}: needs both pnpm-workspace.yaml and pnpm-lock.yaml`,
+  )
+  process.exit(EXIT_UNUSABLE)
+}
+
+const entries = readExcludeEntries(readFileSync(workspaceFile, 'utf8'))
+const resolved = readResolvedVersions(readFileSync(lockfile, 'utf8'))
+const gate = runGate()
+
+if (gate.unusable) {
+  console.error(`check-age-gate: ${repoName}: could not verify the lockfile`)
+  console.error(indent(gate.output.trim().split('\n').slice(-8).join('\n'), '  '))
+  process.exit(EXIT_UNUSABLE)
+}
+
+// --- compare what pnpm rejects against what the workspace file exempts ------
+
+const missing = new Map() // package -> Set(version) rejected but not covered
+for (const { name, version, publishedAt } of gate.violations) {
+  if (isCovered(name, version, entries)) continue
+  if (!missing.has(name)) missing.set(name, new Map())
+  missing.get(name).set(version, publishedAt)
+}
+
+// An entry that names a version the lockfile no longer resolves is a leftover:
+// pnpm merges append-style edits into a union, and 11.5.2 appends a second
+// line entirely, so stale versions accumulate unless something removes them.
+const unresolved = [] // [{ name, version, raw }]
+for (const entry of entries) {
+  if (entry.negated || entry.bare) continue
+  for (const version of entry.versions) {
+    if (!resolved.has(entry.name, version)) {
+      unresolved.push({ name: entry.name, version, raw: entry.raw })
+    }
+  }
+}
+
+if (missing.size === 0 && unresolved.length === 0) {
+  console.log(
+    `check-age-gate: ${repoName}: ok (every lockfile entry inside the release-age window is exempted, no stale exemptions)`,
+  )
+  process.exit(EXIT_OK)
+}
+
+// --- build the block that should be in pnpm-workspace.yaml ------------------
+
+const desired = new Map() // package -> Set(version), in insertion order
+for (const entry of entries) {
+  if (entry.negated || entry.bare) continue // name/glob entries are intentional
+  if (!desired.has(entry.name)) desired.set(entry.name, new Set())
+  for (const version of entry.versions) {
+    if (resolved.has(entry.name, version)) desired.get(entry.name).add(version)
+  }
+}
+for (const [name, versions] of missing) {
+  if (!desired.has(name)) desired.set(name, new Set())
+  for (const version of versions.keys()) desired.get(name).add(version)
+}
+for (const [name, versions] of [...desired]) {
+  if (versions.size === 0) desired.delete(name)
+}
+
+const keptBare = entries.filter((entry) => entry.bare || entry.negated)
+const lines = []
+for (const entry of keptBare) lines.push(entry.raw)
+for (const [name, versions] of [...desired].sort(([a], [b]) => a.localeCompare(b))) {
+  lines.push(`${name}@${[...versions].sort(compareVersions).join(' || ')}`)
+}
+
+const problems = []
+if (missing.size > 0) {
+  const count = [...missing.values()].reduce((sum, versions) => sum + versions.size, 0)
+  problems.push(`${count} lockfile ${count === 1 ? 'entry is' : 'entries are'} inside the release-age window and not exempted`)
+  for (const [name, versions] of missing) {
+    for (const [version, publishedAt] of versions) {
+      problems.push(`  ${name}@${version}  (published ${publishedAt})`)
+    }
+  }
+}
+if (unresolved.length > 0) {
+  problems.push(
+    `${unresolved.length} exemption ${unresolved.length === 1 ? 'names a version' : 'versions'} the lockfile no longer resolves`,
+  )
+  for (const { name, version } of unresolved) problems.push(`  ${name}@${version}`)
+}
+
+console.error(`check-age-gate: ${repoName}: ${problems.join('\n')}`)
+console.error('')
+console.error(
+  'Write exactly this under `minimumReleaseAgeExclude:` in pnpm-workspace.yaml.',
+)
+console.error(
+  'One entry per package: pnpm collapses several entries for the same package to',
+)
+console.error('the first one, so a second line for a package is ignored.')
+console.error('')
+const block = ['minimumReleaseAgeExclude:', ...lines.map((line) => `  - ${line}`)]
+console.error(block.join('\n'))
+if (lines.length === 0) {
+  console.error('')
+  console.error('(no exemptions are needed: remove the `minimumReleaseAgeExclude:` key)')
+}
+process.exit(EXIT_MISMATCH)
+
+// --- helpers ---------------------------------------------------------------
+
+function runGate() {
+  const bin = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm'
+  const result = spawnSync(
+    bin,
+    [
+      'install',
+      '--frozen-lockfile',
+      '--lockfile-only',
+      '--ignore-scripts',
+      // a repo whose node_modules recorded a passing verification skips the
+      // check by default ("Already up to date"), which would make this script
+      // report a stale workspace file as clean
+      '--no-trust-lockfile',
+    ],
+    {
+      cwd: repoDir,
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+      // a TTY-less pnpm prompts before destructive steps; CI mode does not
+      env: { ...process.env, CI: 'true' },
+    },
+  )
+  if (result.error) {
+    return { unusable: true, output: String(result.error.message ?? result.error) }
+  }
+
+  const output = `${result.stdout ?? ''}${result.stderr ?? ''}`
+  const violations = []
+  const line =
+    /^\s+(\S+) was published at (\S+?), within the minimumReleaseAge cutoff/gm
+  for (const match of output.matchAll(line)) {
+    const at = match[1].lastIndexOf('@')
+    if (at <= 0) continue
+    violations.push({
+      name: match[1].slice(0, at),
+      version: match[1].slice(at + 1),
+      publishedAt: match[2],
+    })
+  }
+
+  if (result.status === 0) return { unusable: false, output, violations }
+  // a gate failure is expected here; anything else means we cannot judge
+  if (violations.length > 0) return { unusable: false, output, violations }
+  return { unusable: true, output }
+}
+
+function readExcludeEntries(yaml) {
+  const entries = []
+  let inBlock = false
+  for (const line of yaml.split(/\r?\n/)) {
+    if (/^minimumReleaseAgeExclude\s*:/.test(line)) {
+      inBlock = true
+      continue
+    }
+    if (!inBlock) continue
+    if (line.trim() === '') continue
+    if (!/^\s/.test(line)) {
+      inBlock = false
+      continue
+    }
+    const item = line.match(/^\s*-\s*(.+?)\s*$/)
+    if (!item) continue
+    entries.push(parseEntry(unquote(item[1].replace(/\s+#.*$/, ''))))
+  }
+  return entries
+}
+
+function parseEntry(raw) {
+  if (raw.startsWith('!')) {
+    return { raw, negated: true, name: raw.slice(1), bare: true, versions: [] }
+  }
+  const at = raw.lastIndexOf('@')
+  const name = at > 0 ? raw.slice(0, at) : raw
+  const spec = at > 0 ? raw.slice(at + 1).trim() : ''
+  const bare = spec === '' || spec === '*'
+  const versions = bare
+    ? []
+    : spec
+        .split('||')
+        .map((part) => part.trim())
+        .filter(Boolean)
+  return { raw, negated: false, name, bare, versions }
+}
+
+function isCovered(name, version, entries) {
+  return entries.some((entry) => {
+    if (entry.negated) return false
+    if (entry.name !== name) return false
+    if (entry.bare) return true // a bare name exempts every version
+    return entry.versions.some((part) => versionMatches(part, version))
+  })
+}
+
+function versionMatches(pattern, version) {
+  const cleaned = pattern.replace(/^[=v]/, '')
+  if (!/[*?x]/.test(cleaned)) return cleaned === version
+  const source = cleaned
+    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    .replace(/\*/g, '[^.]*')
+    .replace(/\?/g, '[^.]')
+    .replace(/(^|\.)x(?=\.|$)/g, '$1[^.]*')
+  return new RegExp(`^${source}$`).test(version)
+}
+
+function readResolvedVersions(lock) {
+  const byName = new Map()
+  for (const line of lock.split(/\r?\n/)) {
+    const match = line.match(/^ {2}(@?[^\s:]+?)@([^\s:]+):/)
+    if (!match) continue
+    const name = match[1]
+    const version = match[2].split('(')[0] // drop a peer-dependency suffix
+    if (!byName.has(name)) byName.set(name, new Set())
+    byName.get(name).add(version)
+  }
+  return {
+    has: (name, version) => byName.get(name)?.has(version) ?? false,
+  }
+}
+
+function compareVersions(a, b) {
+  const left = a.split(/[.-]/)
+  const right = b.split(/[.-]/)
+  for (let i = 0; i < Math.max(left.length, right.length); i += 1) {
+    const x = Number(left[i] ?? 0)
+    const y = Number(right[i] ?? 0)
+    if (Number.isNaN(x) || Number.isNaN(y)) {
+      const order = String(left[i] ?? '').localeCompare(String(right[i] ?? ''))
+      if (order !== 0) return order
+      continue
+    }
+    if (x !== y) return x - y
+  }
+  return 0
+}
+
+function unquote(value) {
+  const trimmed = value.trim()
+  if (
+    (trimmed.startsWith("'") && trimmed.endsWith("'")) ||
+    (trimmed.startsWith('"') && trimmed.endsWith('"'))
+  ) {
+    return trimmed.slice(1, -1)
+  }
+  return trimmed
+}
+
+function indent(text, prefix) {
+  return text
+    .split('\n')
+    .map((line) => `${prefix}${line}`)
+    .join('\n')
+}

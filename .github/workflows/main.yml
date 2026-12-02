@@ -25,6 +25,8 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # fails when the release-age exemptions do not match the lockfile
+      - run: pnpm run check:age-gate
       # `lint` only checks here. It used to not exist as a gate at all: the
       # script ran `eslint . --fix`, which would have rewritten files in CI
       # rather than failing, and eslint itself was not a declared dependency.
