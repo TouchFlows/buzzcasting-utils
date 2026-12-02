@@ -23,6 +23,12 @@
 # to pass, and only then fast-forwards main to it. Protection stays enforced for
 # everyone, admins included.
 #
+# The gate fails closed. If main has no protection, or protection that requires
+# no status checks, the script refuses to release rather than pushing unchecked -
+# a green gate that silently disappears when the remote config changes is the
+# hole this exists to close. A gh auth or API error is told apart from "the
+# check has not run yet" and fails at once instead of polling until the timeout.
+#
 # Usage: push-release-tag.sh [remote]   (default: origin)
 # Exit: 0 pushed and verified, 2 refused (main and the tag untouched).
 set -uo pipefail
@@ -30,6 +36,14 @@ set -uo pipefail
 fail() {
 	echo "release-tag: $*" >&2
 	exit 2
+}
+
+# For the helpers below, which are called through `$( )`: `exit` there would only
+# leave the subshell and the caller would carry on with an empty value. They
+# report, return non-zero, and the caller exits.
+refuse() {
+	echo "release-tag: $*" >&2
+	return 3
 }
 
 remote="${1:-${RELEASE_REMOTE:-origin}}"
@@ -54,7 +68,10 @@ local_commit=$(git rev-parse -q --verify "refs/tags/$tag^{commit}") || fail "tag
 # because `git ls-remote` prints the tag ref and its ^{} line together.
 read_remote_tag() {
 	local out direct peeled
-	out=$(git ls-remote "$remote" "refs/tags/$tag" "refs/tags/$tag^{}") || fail "cannot read refs from $remote"
+	out=$(git ls-remote "$remote" "refs/tags/$tag" "refs/tags/$tag^{}") || {
+		refuse "cannot read refs from $remote"
+		return 3
+	}
 	direct=$(printf '%s\n' "$out" | awk -v ref="refs/tags/$tag" '$2 == ref { print $1 }')
 	peeled=$(printf '%s\n' "$out" | awk -v ref="refs/tags/$tag^{}" '$2 == ref { print $1 }')
 	if [ -z "$direct" ]; then
@@ -71,42 +88,66 @@ github_slug() {
 		printf '%s' "$slug"
 		return 0
 	fi
-	command -v gh >/dev/null 2>&1 || fail "gh is required to read the required checks of $branch; install it or set RELEASE_REPO=owner/name"
+	command -v gh >/dev/null 2>&1 || {
+		refuse "gh is required to read the required checks of $branch; install it or set RELEASE_REPO=owner/name"
+		return 3
+	}
 	resolved=$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null) || resolved=""
-	[ -n "$resolved" ] || fail "cannot resolve the GitHub repository for $remote; set RELEASE_REPO=owner/name"
+	[ -n "$resolved" ] || {
+		refuse "cannot resolve the GitHub repository for $remote; set RELEASE_REPO=owner/name"
+		return 3
+	}
 	printf '%s' "$resolved"
 }
 
-# One required status context per line. A branch with no protection (or with no
-# required checks) prints nothing and the gate is skipped, because there is then
-# nothing on the remote to satisfy.
+# One required status context per line. This fails closed: no protection, no
+# required checks, or an unreadable answer all stop the release, because each of
+# them means main is not actually gated.
 required_checks() {
-	local slug=$1 json err msg
+	local slug=$1 json err msg body
 	err=$(mktemp)
-	if json=$(gh api "repos/$slug/branches/$branch/protection/required_status_checks" 2>"$err"); then
+	if ! json=$(gh api "repos/$slug/branches/$branch/protection/required_status_checks" 2>"$err"); then
+		msg=$(cat "$err" 2>/dev/null)
+		msg=${msg%%$'\n'*}
 		rm -f "$err"
-		printf '%s' "$json" | node -e '
-			let body = {};
-			try { body = JSON.parse(require("node:fs").readFileSync(0, "utf8")); } catch {}
-			process.stdout.write((body.contexts || []).join("\n"));
-		'
-		return 0
+		case "$msg" in
+			*"Branch not protected"*|*"Not Found"*|*"404"*)
+				refuse "$slug:$branch has no branch protection, so nothing would gate this release; refusing to push $tag unchecked"
+				return 3
+				;;
+		esac
+		refuse "cannot read the required checks of $slug:$branch: ${msg:-gh failed with no message}"
+		return 3
 	fi
-	msg=$(cat "$err" 2>/dev/null)
 	rm -f "$err"
-	case "$msg" in
-		*"Branch not protected"*|*"Not Found"*|*"404"*) return 0 ;;
-	esac
-	fail "cannot read the required checks of $slug:$branch: $msg"
+	body=$(printf '%s' "$json" | node -e '
+		let body = {};
+		try { body = JSON.parse(require("node:fs").readFileSync(0, "utf8")); } catch {}
+		process.stdout.write((body.contexts || []).join("\n"));
+	') || {
+		refuse "cannot parse the required checks of $slug:$branch"
+		return 3
+	}
+	printf '%s' "$body"
 }
 
 # State of one required check on the release commit: absent, pending, success,
-# or failed:<conclusion>. Read from check runs, which is what a required
-# context from a GitHub Actions workflow is.
+# failed:<conclusion>, or error:<why>. Read from check runs, which is what a
+# required context from a GitHub Actions workflow is. A gh/API failure is
+# reported as error: rather than as absent, so the caller stops instead of
+# waiting for a check it can no longer see.
 check_state() {
-	local slug=$1 name=$2
-	gh api "repos/$slug/commits/$commit/check-runs?per_page=100" 2>/dev/null |
-		node -e '
+	local slug=$1 name=$2 out err msg state
+	err=$(mktemp)
+	if ! out=$(gh api "repos/$slug/commits/$commit/check-runs?per_page=100" 2>"$err"); then
+		msg=$(cat "$err" 2>/dev/null)
+		msg=${msg%%$'\n'*}
+		rm -f "$err"
+		printf 'error:%s' "${msg:-gh exited non-zero}"
+		return 0
+	fi
+	rm -f "$err"
+	state=$(printf '%s' "$out" | node -e '
 			const name = process.argv[1];
 			let runs = [];
 			try { runs = JSON.parse(require("node:fs").readFileSync(0, "utf8")).check_runs || []; } catch {}
@@ -121,7 +162,11 @@ check_state() {
 				process.exit(0);
 			}
 			process.stdout.write("pending");
-		' "$name"
+		' "$name") || {
+		printf 'error:cannot parse the check-run response'
+		return 0
+	}
+	printf '%s' "${state:-error:empty check-run response}"
 }
 
 wait_for_checks() {
@@ -135,7 +180,9 @@ wait_for_checks() {
 			case "$state" in
 				success) ;;
 				failed:*) fail "required check \"$check\" is ${state#failed:} on ${commit:0:7}; $branch and $tag were not pushed" ;;
-				*) waiting="$waiting $check" ;;
+				error:*) fail "check-run poll failed on ${commit:0:7}: ${state#error:} - stopping instead of waiting out the timeout" ;;
+				absent|pending) waiting="$waiting $check" ;;
+				*) fail "unexpected state \"$state\" for required check \"$check\" on ${commit:0:7}" ;;
 			esac
 		done <<<"$checks"
 		[ -z "$waiting" ] && return 0
@@ -150,7 +197,7 @@ wait_for_checks() {
 slug=""
 checks=""
 scratch=""
-existing=$(read_remote_tag)
+existing=$(read_remote_tag) || exit 2
 if [ "$existing" != "absent" ]; then
 	existing_commit="${existing%% *}"
 	if [ "$existing_commit" = "none" ]; then
@@ -160,15 +207,15 @@ if [ "$existing" != "absent" ]; then
 		fail "$remote already has $tag at ${existing_commit:0:7}, not ${commit:0:7}; delete it deliberately: git push $remote :refs/tags/$tag"
 	echo "release-tag: $remote already has $tag at ${commit:0:7}, verifying only"
 else
-	slug=$(github_slug)
-	checks=$(required_checks "$slug")
-	if [ -n "$checks" ]; then
-		scratch="refs/heads/release/$tag"
-		echo "release-tag: parking $tag on release/$tag until $branch's required checks pass"
-		git push --force "$remote" "HEAD:$scratch" || fail "could not push the release branch $scratch to $remote"
-		wait_for_checks "$slug" "$checks"
-		echo "release-tag: required checks are green on ${commit:0:7}"
-	fi
+	slug=$(github_slug) || exit 2
+	checks=$(required_checks "$slug") || exit 2
+	[ -n "$checks" ] ||
+		fail "$slug:$branch requires no status checks, so nothing would gate this release; refusing to push $tag unchecked"
+	scratch="refs/heads/release/$tag"
+	echo "release-tag: parking $tag on release/$tag until $branch's required checks pass"
+	git push --force "$remote" "HEAD:$scratch" || fail "could not push the release branch $scratch to $remote"
+	wait_for_checks "$slug" "$checks"
+	echo "release-tag: required checks are green on ${commit:0:7}"
 	git push "$remote" "HEAD:refs/heads/$branch" || fail "could not push $branch to $remote"
 	git push "$remote" "refs/tags/$tag" || fail "could not push tag $tag to $remote"
 	if [ -n "$scratch" ]; then

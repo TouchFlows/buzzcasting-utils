@@ -7,7 +7,8 @@ import { describe, expect, it } from "vitest";
 const script = join(__dirname, "..", "scripts", "push-release-tag.sh");
 
 // Stands in for the GitHub API. `main` requires one status context, which the
-// script must see green on the release commit before it moves `main`.
+// script must see green on the release commit before it moves `main`. The modes
+// are the failures the gate has to treat as refusals rather than waiting.
 const GH_STUB = `#!/usr/bin/env bash
 set -u
 printf '%s\\n' "$*" >> "\${GH_LOG:-/dev/null}"
@@ -15,18 +16,19 @@ mode="\${GH_MODE:-pass}"
 case "$1 $2" in
 	"repo view") printf 'test/repo\\n' ;;
 	"api "*"protection/required_status_checks")
-		if [ "$mode" = "unprotected" ]; then
-			echo "gh: Branch not protected (HTTP 404)" >&2
-			exit 1
-		fi
-		printf '{"contexts":["secret scan / secret scan"]}\\n'
+		case "$mode" in
+			unprotected) echo "gh: Branch not protected (HTTP 404)" >&2; exit 1 ;;
+			api-error) echo "gh: Forbidden (HTTP 403)" >&2; exit 1 ;;
+			no-checks) printf '{"contexts":[]}\\n' ;;
+			*) printf '{"contexts":["secret scan / secret scan"]}\\n' ;;
+		esac
 		;;
 	"api "*"check-runs?per_page=100")
-		if [ "$mode" = "fail" ]; then
-			printf '{"check_runs":[{"name":"secret scan / secret scan","status":"completed","conclusion":"failure"}]}\\n'
-		else
-			printf '{"check_runs":[{"name":"secret scan / secret scan","status":"completed","conclusion":"success"}]}\\n'
-		fi
+		case "$mode" in
+			check-error) echo "gh: HTTP 401: Bad credentials" >&2; exit 1 ;;
+			fail) printf '{"check_runs":[{"name":"secret scan / secret scan","status":"completed","conclusion":"failure"}]}\\n' ;;
+			*) printf '{"check_runs":[{"name":"secret scan / secret scan","status":"completed","conclusion":"success"}]}\\n' ;;
+		esac
 		;;
 	*) echo "gh stub: unexpected $*" >&2; exit 1 ;;
 esac
@@ -60,7 +62,11 @@ function repository(version = "1.0.0") {
 	return { work, remote, git, bin, log };
 }
 
-function run(repo: { work: string; bin: string; log: string }, mode = "pass") {
+function run(
+	repo: { work: string; bin: string; log: string },
+	mode = "pass",
+	env: Record<string, string> = {},
+) {
 	return spawnSync("bash", [script], {
 		cwd: repo.work,
 		encoding: "utf8",
@@ -70,7 +76,8 @@ function run(repo: { work: string; bin: string; log: string }, mode = "pass") {
 			GH_MODE: mode,
 			GH_LOG: repo.log,
 			RELEASE_CHECK_INTERVAL: "1",
-			RELEASE_CHECK_TIMEOUT: "10",
+			RELEASE_CHECK_TIMEOUT: "30",
+			...env,
 		},
 	});
 }
@@ -256,15 +263,60 @@ describe("release branch gate", () => {
 		expect(refs).not.toContain("refs/tags/v1.0.0");
 	});
 
-	it("skips the gate when the branch has no required checks", () => {
+	// Fail closed: an unprotected branch was previously read as "nothing to
+	// wait for" and the release went out unchecked.
+	it("refuses to release when main has no protection at all", () => {
 		const repo = repository();
 		repo.git("tag", "-a", "v1.0.0", "-m", "v1.0.0");
-		const head = repo.git("rev-parse", "HEAD").trim();
 
 		const result = run(repo, "unprotected");
 
-		expect(result.status).toBe(0);
-		expect(remoteRefs(repo.work)).toMatch(new RegExp(`${head}\\s+refs/heads/main`));
-		expect(ghLog(repo)).not.toContain("check-runs");
+		expect(result.status).toBe(2);
+		expect(result.stderr).toContain("has no branch protection");
+		expect(remoteRefs(repo.work).trim()).toBe("");
+	});
+
+	it("refuses to release when main requires no status checks", () => {
+		const repo = repository();
+		repo.git("tag", "-a", "v1.0.0", "-m", "v1.0.0");
+
+		const result = run(repo, "no-checks");
+
+		expect(result.status).toBe(2);
+		expect(result.stderr).toContain("requires no status checks");
+		expect(remoteRefs(repo.work).trim()).toBe("");
+	});
+
+	it("refuses when the protection API cannot be read", () => {
+		const repo = repository();
+		repo.git("tag", "-a", "v1.0.0", "-m", "v1.0.0");
+
+		const result = run(repo, "api-error");
+
+		expect(result.status).toBe(2);
+		expect(result.stderr).toContain("cannot read the required checks");
+		expect(result.stderr).toContain("Forbidden");
+		expect(remoteRefs(repo.work).trim()).toBe("");
+	});
+
+	// A gh auth failure during the poll used to look like "the check has not run
+	// yet", so the release sat there until the timeout. It must stop at once.
+	it("stops immediately when the check-run poll fails", () => {
+		const repo = repository();
+		repo.git("tag", "-a", "v1.0.0", "-m", "v1.0.0");
+
+		const started = Date.now();
+		const result = run(repo, "check-error", { RELEASE_CHECK_TIMEOUT: "120" });
+		const elapsed = Date.now() - started;
+
+		expect(result.status).toBe(2);
+		expect(result.stderr).toContain("check-run poll failed");
+		expect(result.stderr).toContain("Bad credentials");
+		expect(result.stderr).not.toContain("timed out");
+		expect(elapsed).toBeLessThan(15000);
+		// The scratch branch is left behind for inspection, and main is untouched.
+		const refs = remoteRefs(repo.work);
+		expect(refs).not.toContain("refs/heads/main");
+		expect(refs).not.toContain("refs/tags/v1.0.0");
 	});
 });
