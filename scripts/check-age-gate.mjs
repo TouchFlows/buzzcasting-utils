@@ -178,28 +178,36 @@ process.exit(EXIT_MISMATCH);
 // --- helpers ---------------------------------------------------------------
 
 function runGate() {
-	const bin = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
 	// pnpm records a passing verification in its metadata cache and then answers
 	// "Already up to date" without checking the policies again -- `install` alone
 	// in a warm repo never re-verifies (and --no-trust-lockfile does not override
 	// that on 11.5.2). A throwaway cache dir makes every run a cold one, so the
 	// gate is really evaluated instead of recalled.
 	const cacheDir = mkdtempSync(path.join(tmpdir(), "check-age-gate-"));
+	// Windows only ships `pnpm` as a `pnpm.cmd` shim, and Node refuses to spawn a
+	// .cmd directly (EINVAL), so a shell is required there. A shell takes a single
+	// command line and concatenates it without escaping, so the cache dir -- the
+	// one argument that can contain spaces -- is quoted for it explicitly.
+	const useShell = process.platform === "win32";
+	const args = [
+		"install",
+		"--frozen-lockfile",
+		"--lockfile-only",
+		"--ignore-scripts",
+		"--no-trust-lockfile",
+		useShell ? `--config.cacheDir="${cacheDir}"` : `--config.cacheDir=${cacheDir}`,
+	];
+	const bin = useShell ? ["pnpm.cmd", ...args].join(" ") : "pnpm";
 	try {
 		const result = spawnSync(
 			bin,
-			[
-				"install",
-				"--frozen-lockfile",
-				"--lockfile-only",
-				"--ignore-scripts",
-				"--no-trust-lockfile",
-				`--config.cacheDir=${cacheDir}`,
-			],
+			useShell ? [] : args,
 			{
 				cwd: repoDir,
 				encoding: "utf8",
 				maxBuffer: 64 * 1024 * 1024,
+				// Node only runs a .cmd shim through a shell (Windows; see above)
+				shell: useShell,
 				// a TTY-less pnpm prompts before destructive steps; CI mode does not
 				env: { ...process.env, CI: "true" },
 			},
