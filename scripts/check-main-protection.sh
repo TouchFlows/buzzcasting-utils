@@ -14,18 +14,29 @@ set -uo pipefail
 
 required="secret scan / secret scan"
 
-repo=$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null) || repo=""
+# Actions always sets GITHUB_REPOSITORY; without it a bad token would fail at
+# `gh repo view` and be reported as an unknown repository instead of as auth.
+repo="${GITHUB_REPOSITORY:-}"
+if [ -z "$repo" ]; then
+	repo=$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null) || repo=""
+fi
 [ -n "$repo" ] ||
 	{ echo "main-protection: cannot resolve the repository; run this inside the checkout" >&2; exit 2; }
 
 if ! json=$(gh api "repos/$repo/branches/main/protection" 2>&1); then
-	msg=${json%%$'\n'*}
+	# gh writes "gh: <reason> (HTTP nnn)" to stderr next to the JSON error body.
+	msg=$(printf '%s' "$json" | grep -m1 -o 'gh: .*' || true)
+	msg=${msg%$'\r'}
+	msg=${msg:-${json%%$'\n'*}}
 	if [[ "$msg" == *"Branch not protected"* ]]; then
 		echo "main-protection: $repo:main has no branch protection; nothing gates the release" >&2
 		exit 1
 	fi
 	hint=""
 	case "$msg" in
+		*"401"*|*"Bad credentials"*)
+			hint=" (PROTECTION_TOKEN is invalid or expired)"
+			;;
 		*"403"*|*"Forbidden"*|*"Resource not accessible"*)
 			hint=" (PROTECTION_TOKEN needs Administration: read on this repository)"
 			;;
@@ -34,9 +45,9 @@ if ! json=$(gh api "repos/$repo/branches/main/protection" 2>&1); then
 	exit 3
 fi
 
-if ! node -e '
+if ! REQUIRED="$required" node -e '
 const body = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
-const required = "secret scan / secret scan";
+const required = process.env.REQUIRED;
 const contexts = body.required_status_checks?.contexts ?? [];
 const problems = [];
 
