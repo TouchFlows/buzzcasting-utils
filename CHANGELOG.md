@@ -1,4 +1,16 @@
 
+## v1.14.6
+
+[compare changes](https://github.com/TouchFlows/buzzcasting-utils/compare/v1.14.5...v1.14.6)
+
+### 🩹 Fixes
+
+- **types:** Stop publishing a Window.__bc augmentation ([2514414](https://github.com/TouchFlows/buzzcasting-utils/commit/2514414))
+
+### ❤️ Contributors
+
+- Mark Tamis ([@marktamis](https://github.com/marktamis))
+
 ## v1.14.5
 
 [compare changes](https://github.com/TouchFlows/buzzcasting-utils/compare/v1.14.4...v1.14.5)
