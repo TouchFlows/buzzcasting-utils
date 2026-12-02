@@ -16,7 +16,8 @@
  * This asks pnpm itself which lockfile entries fail the gate (no policy is
  * re-implemented here, and `--lockfile-only` means no node_modules work), then
  * compares that against pnpm-workspace.yaml. When they disagree it prints the
- * exact block to write and exits 1.
+ * exact block to write and exits 1. The verification runs against a throwaway
+ * pnpm cache dir, because a warm cache lets pnpm skip the policy check.
  *
  * Usage:
  *   node scripts/check-age-gate.mjs [repoDir]
@@ -30,8 +31,9 @@
  * the canonical version. Keep the copies identical.
  */
 
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 const EXIT_OK = 0
@@ -153,48 +155,56 @@ process.exit(EXIT_MISMATCH)
 
 function runGate() {
   const bin = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm'
-  const result = spawnSync(
-    bin,
-    [
-      'install',
-      '--frozen-lockfile',
-      '--lockfile-only',
-      '--ignore-scripts',
-      // a repo whose node_modules recorded a passing verification skips the
-      // check by default ("Already up to date"), which would make this script
-      // report a stale workspace file as clean
-      '--no-trust-lockfile',
-    ],
-    {
-      cwd: repoDir,
-      encoding: 'utf8',
-      maxBuffer: 64 * 1024 * 1024,
-      // a TTY-less pnpm prompts before destructive steps; CI mode does not
-      env: { ...process.env, CI: 'true' },
-    },
-  )
-  if (result.error) {
-    return { unusable: true, output: String(result.error.message ?? result.error) }
-  }
+  // pnpm records a passing verification in its metadata cache and then answers
+  // "Already up to date" without checking the policies again -- `install` alone
+  // in a warm repo never re-verifies (and --no-trust-lockfile does not override
+  // that on 11.5.2). A throwaway cache dir makes every run a cold one, so the
+  // gate is really evaluated instead of recalled.
+  const cacheDir = mkdtempSync(path.join(tmpdir(), 'check-age-gate-'))
+  try {
+    const result = spawnSync(
+      bin,
+      [
+        'install',
+        '--frozen-lockfile',
+        '--lockfile-only',
+        '--ignore-scripts',
+        '--no-trust-lockfile',
+        `--config.cacheDir=${cacheDir}`,
+      ],
+      {
+        cwd: repoDir,
+        encoding: 'utf8',
+        maxBuffer: 64 * 1024 * 1024,
+        // a TTY-less pnpm prompts before destructive steps; CI mode does not
+        env: { ...process.env, CI: 'true' },
+      },
+    )
+    if (result.error) {
+      return { unusable: true, output: String(result.error.message ?? result.error) }
+    }
 
-  const output = `${result.stdout ?? ''}${result.stderr ?? ''}`
-  const violations = []
-  const line =
-    /^\s+(\S+) was published at (\S+?), within the minimumReleaseAge cutoff/gm
-  for (const match of output.matchAll(line)) {
-    const at = match[1].lastIndexOf('@')
-    if (at <= 0) continue
-    violations.push({
-      name: match[1].slice(0, at),
-      version: match[1].slice(at + 1),
-      publishedAt: match[2],
-    })
-  }
+    const output = `${result.stdout ?? ''}${result.stderr ?? ''}`
+    const violations = []
+    const line =
+      /^\s+(\S+) was published at (\S+?), within the minimumReleaseAge cutoff/gm
+    for (const match of output.matchAll(line)) {
+      const at = match[1].lastIndexOf('@')
+      if (at <= 0) continue
+      violations.push({
+        name: match[1].slice(0, at),
+        version: match[1].slice(at + 1),
+        publishedAt: match[2],
+      })
+    }
 
-  if (result.status === 0) return { unusable: false, output, violations }
-  // a gate failure is expected here; anything else means we cannot judge
-  if (violations.length > 0) return { unusable: false, output, violations }
-  return { unusable: true, output }
+    if (result.status === 0) return { unusable: false, output, violations }
+    // a gate failure is expected here; anything else means we cannot judge
+    if (violations.length > 0) return { unusable: false, output, violations }
+    return { unusable: true, output }
+  } finally {
+    rmSync(cacheDir, { recursive: true, force: true })
+  }
 }
 
 function readExcludeEntries(yaml) {
