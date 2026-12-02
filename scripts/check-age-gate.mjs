@@ -28,7 +28,8 @@
  *   2  the check could not run (no pnpm, no workspace file, stale lockfile)
  *
  * This file is copied into every pnpm repo; buzzcasting-storage/scripts holds
- * the canonical version. Keep the copies identical.
+ * the canonical version. Keep the copies in step: the logic is identical, and
+ * only the formatting of this copy follows this repo's eslint config.
  */
 
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
