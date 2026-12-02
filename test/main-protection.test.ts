@@ -42,7 +42,9 @@ function run(mode: string, options: { withToken?: boolean } = {}) {
 		PROTECTION_BRANCH: "main",
 		PROTECTION_CONTEXTS: "secret scan / secret scan",
 	};
-	if (withToken) env.GH_TOKEN = "stub-token";
+	if (withToken) {
+		env.GH_TOKEN = "stub-token";
+	}
 	else {
 		delete env.GH_TOKEN;
 		delete env.GITHUB_TOKEN;
