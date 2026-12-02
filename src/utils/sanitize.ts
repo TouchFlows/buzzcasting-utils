@@ -1,5 +1,18 @@
 import type { IMessage } from "..";
 
+/* The host application's `window.__bc`, read narrowly and never declared.
+ *
+ * This package used to `declare global` a `Window.__bc` here with just the two
+ * fields it reads. Once declarations are emitted per module that augmentation
+ * ships in `dist/index.d.ts`, and a second `Window.__bc` declaration makes every
+ * property of the host's own object fail to resolve (`Property 'css' does not
+ * exist on type '{ logger: Worker; opts: any; }'`) - it broke both
+ * buzzcasting-storage and buzzcasting-app. Each consumer owns the real shape;
+ * this is a cast, so nothing is published. */
+interface HostGlobals {
+  __bc?: { opts?: { suspended?: boolean } };
+}
+
 export function sanitize(messages: IMessage[]): IMessage[] {
   const filteredMessages: IMessage[] = messages.filter(
     (item) => item !== undefined
@@ -7,7 +20,10 @@ export function sanitize(messages: IMessage[]): IMessage[] {
   filteredMessages.forEach((message: IMessage) => {
     // remove all links
     //
-    if (typeof window !== "undefined" && window.__bc?.opts?.suspended === true) {
+    const suspended =
+      typeof window !== "undefined" &&
+      (window as unknown as HostGlobals).__bc?.opts?.suspended === true;
+    if (suspended) {
       message.content =
         "License suspended, please contact your Sales Representative to restore service";
     } else {
