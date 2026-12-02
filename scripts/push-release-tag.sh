@@ -5,18 +5,26 @@
 # `git push --follow-tags` pushed the tag alongside the branch, and when that
 # went wrong it went wrong silently: the tag landed lightweight on a commit that
 # was not the release commit, and only `release.yml` noticed when it refused to
-# publish ("Tag v1.13.3 does not match package.json version v1.13.4"). By then
-# the tag existed on GitHub and had to be repaired by hand.
+# publish. By then the tag existed on GitHub and had to be repaired by hand.
 #
 # The other half of that failure was `changelogen --release` calling the GitHub
-# releases API: it creates a draft release and publishes it, and publishing a
-# release whose tag is not on the remote yet makes GitHub create that tag from
-# the default branch - lightweight, at the commit before the release. `release`
-# now passes `--no-github`, so the only tag is the annotated one changelogen
-# made locally, and this script pushes it explicitly and reads it back.
+# releases API: publishing a release whose tag is not on the remote makes GitHub
+# create that tag from the default branch, lightweight, at the commit before the
+# release. `release` passes `--no-github`, so the annotated tag changelogen made
+# locally is the only tag, and this script pushes it explicitly.
+#
+# `main` is protected with a required "secret scan / secret scan" check, and that
+# check comes from a workflow that runs on a push - a new commit cannot carry it
+# before the push that would create it. Pushing straight to main therefore only
+# worked because protection exempted administrators (enforce_admins was off),
+# which is a hole, not a mechanism: every admin push skipped the scan. Status
+# checks belong to the commit, not the ref, so this script pushes the release
+# commit to a scratch branch first, waits for the required checks on that commit
+# to pass, and only then fast-forwards main to it. Protection stays enforced for
+# everyone, admins included.
 #
 # Usage: push-release-tag.sh [remote]   (default: origin)
-# Exit: 0 pushed and verified, 2 refused (nothing pushed).
+# Exit: 0 pushed and verified, 2 refused (main and the tag untouched).
 set -uo pipefail
 
 fail() {
@@ -56,8 +64,92 @@ read_remote_tag() {
 	echo "${peeled:-none} $direct"
 }
 
+# owner/name of the GitHub repository behind $remote, for the protection API.
+github_slug() {
+	local slug="${RELEASE_REPO:-}" resolved
+	if [ -n "$slug" ]; then
+		printf '%s' "$slug"
+		return 0
+	fi
+	command -v gh >/dev/null 2>&1 || fail "gh is required to read the required checks of $branch; install it or set RELEASE_REPO=owner/name"
+	resolved=$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null) || resolved=""
+	[ -n "$resolved" ] || fail "cannot resolve the GitHub repository for $remote; set RELEASE_REPO=owner/name"
+	printf '%s' "$resolved"
+}
+
+# One required status context per line. A branch with no protection (or with no
+# required checks) prints nothing and the gate is skipped, because there is then
+# nothing on the remote to satisfy.
+required_checks() {
+	local slug=$1 json err msg
+	err=$(mktemp)
+	if json=$(gh api "repos/$slug/branches/$branch/protection/required_status_checks" 2>"$err"); then
+		rm -f "$err"
+		printf '%s' "$json" | node -e '
+			let body = {};
+			try { body = JSON.parse(require("node:fs").readFileSync(0, "utf8")); } catch {}
+			process.stdout.write((body.contexts || []).join("\n"));
+		'
+		return 0
+	fi
+	msg=$(cat "$err" 2>/dev/null)
+	rm -f "$err"
+	case "$msg" in
+		*"Branch not protected"*|*"Not Found"*|*"404"*) return 0 ;;
+	esac
+	fail "cannot read the required checks of $slug:$branch: $msg"
+}
+
+# State of one required check on the release commit: absent, pending, success,
+# or failed:<conclusion>. Read from check runs, which is what a required
+# context from a GitHub Actions workflow is.
+check_state() {
+	local slug=$1 name=$2
+	gh api "repos/$slug/commits/$commit/check-runs?per_page=100" 2>/dev/null |
+		node -e '
+			const name = process.argv[1];
+			let runs = [];
+			try { runs = JSON.parse(require("node:fs").readFileSync(0, "utf8")).check_runs || []; } catch {}
+			const mine = runs.filter((run) => run.name === name);
+			if (!mine.length) { process.stdout.write("absent"); process.exit(0); }
+			const bad = mine.find((run) =>
+				["failure", "cancelled", "timed_out", "action_required", "stale"].includes(run.conclusion),
+			);
+			if (bad) { process.stdout.write(`failed:${bad.conclusion}`); process.exit(0); }
+			if (mine.every((run) => run.status === "completed" && run.conclusion === "success")) {
+				process.stdout.write("success");
+				process.exit(0);
+			}
+			process.stdout.write("pending");
+		' "$name"
+}
+
+wait_for_checks() {
+	local slug=$1 checks=$2 timeout=${RELEASE_CHECK_TIMEOUT:-900}
+	local deadline=$((SECONDS + timeout)) check state waiting
+	while :; do
+		waiting=""
+		while IFS= read -r check; do
+			[ -n "$check" ] || continue
+			state=$(check_state "$slug" "$check")
+			case "$state" in
+				success) ;;
+				failed:*) fail "required check \"$check\" is ${state#failed:} on ${commit:0:7}; $branch and $tag were not pushed" ;;
+				*) waiting="$waiting $check" ;;
+			esac
+		done <<<"$checks"
+		[ -z "$waiting" ] && return 0
+		[ "$SECONDS" -lt "$deadline" ] ||
+			fail "timed out after ${timeout}s waiting for the required checks:$waiting"
+		sleep "${RELEASE_CHECK_INTERVAL:-10}"
+	done
+}
+
 # Refuse before pushing anything if the remote already has this tag elsewhere.
 # Overwriting it needs a deliberate force push or delete, never this script.
+slug=""
+checks=""
+scratch=""
 existing=$(read_remote_tag)
 if [ "$existing" != "absent" ]; then
 	existing_commit="${existing%% *}"
@@ -68,8 +160,21 @@ if [ "$existing" != "absent" ]; then
 		fail "$remote already has $tag at ${existing_commit:0:7}, not ${commit:0:7}; delete it deliberately: git push $remote :refs/tags/$tag"
 	echo "release-tag: $remote already has $tag at ${commit:0:7}, verifying only"
 else
+	slug=$(github_slug)
+	checks=$(required_checks "$slug")
+	if [ -n "$checks" ]; then
+		scratch="refs/heads/release/$tag"
+		echo "release-tag: parking $tag on release/$tag until $branch's required checks pass"
+		git push --force "$remote" "HEAD:$scratch" || fail "could not push the release branch $scratch to $remote"
+		wait_for_checks "$slug" "$checks"
+		echo "release-tag: required checks are green on ${commit:0:7}"
+	fi
 	git push "$remote" "HEAD:refs/heads/$branch" || fail "could not push $branch to $remote"
 	git push "$remote" "refs/tags/$tag" || fail "could not push tag $tag to $remote"
+	if [ -n "$scratch" ]; then
+		git push "$remote" ":$scratch" >/dev/null 2>&1 ||
+			echo "release-tag: could not delete $scratch on $remote" >&2
+	fi
 fi
 
 # Read the tag back: the remote, not the local tag, is what CI checks out.
@@ -79,4 +184,7 @@ peeled="${after%% *}"
 [ "$peeled" != "none" ] || fail "$remote has $tag as a lightweight tag; CI would publish an unpeeled ref"
 [ "$peeled" = "$commit" ] || fail "$remote tag $tag peels to ${peeled:0:7}, not ${commit:0:7}"
 
-echo "release-tag: pushed $tag; $remote tag peels to ${commit:0:7}"
+main_head=$(git ls-remote "$remote" "refs/heads/$branch" | awk '{ print $1 }')
+[ "$main_head" = "$commit" ] || fail "$remote $branch is ${main_head:0:7}, not ${commit:0:7} after the push"
+
+echo "release-tag: pushed $tag; $remote tag peels to ${commit:0:7} and $branch is at ${commit:0:7}"

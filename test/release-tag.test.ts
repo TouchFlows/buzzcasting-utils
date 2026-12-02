@@ -1,19 +1,52 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const script = join(__dirname, "..", "scripts", "push-release-tag.sh");
 
-// A throwaway repository with a bare `origin`, so the script's push and its
-// `ls-remote` readback run against a real remote rather than a stub.
+// Stands in for the GitHub API. `main` requires one status context, which the
+// script must see green on the release commit before it moves `main`.
+const GH_STUB = `#!/usr/bin/env bash
+set -u
+printf '%s\\n' "$*" >> "\${GH_LOG:-/dev/null}"
+mode="\${GH_MODE:-pass}"
+case "$1 $2" in
+	"repo view") printf 'test/repo\\n' ;;
+	"api "*"protection/required_status_checks")
+		if [ "$mode" = "unprotected" ]; then
+			echo "gh: Branch not protected (HTTP 404)" >&2
+			exit 1
+		fi
+		printf '{"contexts":["secret scan / secret scan"]}\\n'
+		;;
+	"api "*"check-runs?per_page=100")
+		if [ "$mode" = "fail" ]; then
+			printf '{"check_runs":[{"name":"secret scan / secret scan","status":"completed","conclusion":"failure"}]}\\n'
+		else
+			printf '{"check_runs":[{"name":"secret scan / secret scan","status":"completed","conclusion":"success"}]}\\n'
+		fi
+		;;
+	*) echo "gh stub: unexpected $*" >&2; exit 1 ;;
+esac
+`;
+
+// A throwaway repository with a bare `origin` and a `gh` on PATH, so the
+// script's pushes and its API reads run against something real rather than a
+// stub of the script itself.
 function repository(version = "1.0.0") {
 	const root = mkdtempSync(join(tmpdir(), "release-tag-"));
 	const remote = join(root, "remote.git");
 	const work = join(root, "work");
+	const bin = join(root, "bin");
+	const log = join(root, "gh.log");
 	execFileSync("git", ["init", "--bare", "-q", remote]);
 	execFileSync("git", ["init", "-q", "-b", "main", work]);
+	execFileSync("mkdir", ["-p", bin]);
+	writeFileSync(join(bin, "gh"), GH_STUB);
+	chmodSync(join(bin, "gh"), 0o755);
+	writeFileSync(log, "");
 	const git = (...args: string[]) =>
 		execFileSync(
 			"git",
@@ -24,11 +57,26 @@ function repository(version = "1.0.0") {
 	writeFileSync(join(work, "package.json"), `${JSON.stringify({ name: "release-tag-test", version })}\n`);
 	git("add", "package.json");
 	git("commit", "-q", "-m", `chore(release): v${version}`);
-	return { work, remote, git };
+	return { work, remote, git, bin, log };
 }
 
-function run(cwd: string) {
-	return spawnSync("bash", [script], { cwd, encoding: "utf8" });
+function run(repo: { work: string; bin: string; log: string }, mode = "pass") {
+	return spawnSync("bash", [script], {
+		cwd: repo.work,
+		encoding: "utf8",
+		env: {
+			...process.env,
+			PATH: `${repo.bin}:${process.env.PATH ?? ""}`,
+			GH_MODE: mode,
+			GH_LOG: repo.log,
+			RELEASE_CHECK_INTERVAL: "1",
+			RELEASE_CHECK_TIMEOUT: "10",
+		},
+	});
+}
+
+function remoteRefs(work: string) {
+	return execFileSync("git", ["ls-remote", "origin"], { cwd: work, encoding: "utf8" });
 }
 
 function remoteTag(work: string, tag: string) {
@@ -36,6 +84,10 @@ function remoteTag(work: string, tag: string) {
 		cwd: work,
 		encoding: "utf8",
 	});
+}
+
+function ghLog(repo: { log: string }) {
+	return existsSync(repo.log) ? readFileSync(repo.log, "utf8") : "";
 }
 
 // changelogen's --release used to create a GitHub release, and publishing a
@@ -85,7 +137,7 @@ describe("push release tag", () => {
 		const repo = repository();
 		repo.git("tag", "-a", "v1.0.0", "-m", "v1.0.0");
 
-		const result = run(repo.work);
+		const result = run(repo);
 
 		expect(result.status).toBe(0);
 		expect(result.stdout).toContain("peels to");
@@ -101,11 +153,12 @@ describe("push release tag", () => {
 		const repo = repository();
 		repo.git("tag", "v1.0.0");
 
-		const result = run(repo.work);
+		const result = run(repo);
 
 		expect(result.status).toBe(2);
 		expect(result.stderr).toContain("no annotated tag v1.0.0");
 		expect(remoteTag(repo.work, "v1.0.0").trim()).toBe("");
+		expect(remoteRefs(repo.work).trim()).toBe("");
 	});
 
 	it("refuses a tag that points away from the release commit", () => {
@@ -115,7 +168,7 @@ describe("push release tag", () => {
 		repo.git("add", "README.md");
 		repo.git("commit", "-q", "-m", "docs: touch");
 
-		const result = run(repo.work);
+		const result = run(repo);
 
 		expect(result.status).toBe(2);
 		expect(result.stderr).toContain("points at");
@@ -124,7 +177,7 @@ describe("push release tag", () => {
 	it("does not overwrite a tag that already exists elsewhere on the remote", () => {
 		const repo = repository();
 		repo.git("tag", "-a", "v1.0.0", "-m", "v1.0.0");
-		expect(run(repo.work).status).toBe(0);
+		expect(run(repo).status).toBe(0);
 		const tagged = repo.git("rev-parse", "HEAD").trim();
 
 		writeFileSync(join(repo.work, "README.md"), "more docs\n");
@@ -133,7 +186,7 @@ describe("push release tag", () => {
 		// Local tag rebuilt at the new HEAD while the remote still has the old one.
 		repo.git("tag", "-f", "-a", "v1.0.0", "-m", "v1.0.0");
 
-		const result = run(repo.work);
+		const result = run(repo);
 
 		expect(result.status).toBe(2);
 		expect(result.stderr).toContain("already has v1.0.0");
@@ -148,7 +201,7 @@ describe("push release tag", () => {
 		execFileSync("mkdir", ["-p", join(repo.work, "dist")]);
 		writeFileSync(join(repo.work, "dist", "bundle.js"), "export {}\n");
 
-		const result = run(repo.work);
+		const result = run(repo);
 
 		expect(result.status).toBe(0);
 		expect(result.stdout).toContain("peels to");
@@ -161,9 +214,57 @@ describe("push release tag", () => {
 		repo.git("tag", "-a", "v1.0.0", "-m", "v1.0.0");
 		writeFileSync(join(repo.work, "stray.yaml"), "oops: true\n");
 
-		const result = run(repo.work);
+		const result = run(repo);
 
 		expect(result.status).toBe(2);
 		expect(result.stderr).toContain("working tree is dirty");
+	});
+});
+
+// main requires a check that a workflow only produces for an existing commit, so
+// the release commit has to earn it on a scratch branch before main moves. This
+// is what lets enforce_admins stay on: without the detour the only way to push
+// a release was as an admin who bypasses the check entirely.
+describe("release branch gate", () => {
+	it("parks the commit on a scratch branch, waits for the check, then promotes it", () => {
+		const repo = repository();
+		repo.git("tag", "-a", "v1.0.0", "-m", "v1.0.0");
+		const head = repo.git("rev-parse", "HEAD").trim();
+
+		const result = run(repo);
+
+		expect(result.status).toBe(0);
+		expect(result.stdout).toContain("required checks are green");
+		// The check was read for the release commit, not for the branch tip name.
+		expect(ghLog(repo)).toMatch(new RegExp(`commits/${head}/check-runs`));
+		// main is at the release commit and the scratch branch is gone.
+		const refs = remoteRefs(repo.work);
+		expect(refs).toMatch(new RegExp(`${head}\\s+refs/heads/main`));
+		expect(refs).not.toContain("refs/heads/release/v1.0.0");
+	});
+
+	it("leaves main untouched when the required check fails", () => {
+		const repo = repository();
+		repo.git("tag", "-a", "v1.0.0", "-m", "v1.0.0");
+
+		const result = run(repo, "fail");
+
+		expect(result.status).toBe(2);
+		expect(result.stderr).toContain('required check "secret scan / secret scan" is failure');
+		const refs = remoteRefs(repo.work);
+		expect(refs).not.toContain("refs/heads/main");
+		expect(refs).not.toContain("refs/tags/v1.0.0");
+	});
+
+	it("skips the gate when the branch has no required checks", () => {
+		const repo = repository();
+		repo.git("tag", "-a", "v1.0.0", "-m", "v1.0.0");
+		const head = repo.git("rev-parse", "HEAD").trim();
+
+		const result = run(repo, "unprotected");
+
+		expect(result.status).toBe(0);
+		expect(remoteRefs(repo.work)).toMatch(new RegExp(`${head}\\s+refs/heads/main`));
+		expect(ghLog(repo)).not.toContain("check-runs");
 	});
 });
