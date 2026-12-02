@@ -2,25 +2,25 @@
   "name": "buzzcasting-utils",
   "type": "module",
   "version": "1.14.4",
-  "packageManager": "pnpm@11.5.2",
   "private": false,
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/TouchFlows/buzzcasting-utils.git"
-  },
+  "packageManager": "pnpm@11.5.2",
   "author": {
     "name": "Mark Tamis, TouchFlows SAS",
     "email": "mark.tamis@touchflows.com"
   },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TouchFlows/buzzcasting-utils.git"
+  },
   "exports": {
     ".": {
-      "types": "./dist/buzzcasting-utils.d.ts",
+      "types": "./dist/index.d.ts",
       "import": "./dist/buzzcasting-utils.esm.js",
       "default": "./dist/buzzcasting-utils.esm.js"
     }
   },
   "module": "./dist/buzzcasting-utils.esm.js",
-  "types": "./dist/buzzcasting-utils.d.ts",
+  "types": "./dist/index.d.ts",
   "files": [
     "dist"
   ],
@@ -30,27 +30,30 @@
     "build": "tsc && vite build",
     "changelog": "changelogen --release",
     "release": "pnpm test && pnpm run build && changelogen --release && git push --follow-tags",
-    "lint": "eslint . --fix",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
     "test": "vitest --run",
     "test:watch": "vitest",
     "test:coverage": "vitest --coverage"
   },
   "devDependencies": {
-    "@commitlint/cli": "^20.5.3",
-    "@commitlint/config-conventional": "^20.5.3",
-    "@types/node": "^24.13.3",
-    "@vitest/coverage-v8": "^4.1.11",
-    "camelcase": "^9.0.0",
+    "@antfu/eslint-config": "^10.0.0",
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0",
+    "@types/node": "^26.6.11",
+    "@vitest/coverage-v8": "^5.1.2",
+    "camelcase": "^10.0.0",
     "changelogen": "^0.6.2",
-    "lint-staged": "^16.4.0",
+    "eslint": "^10.16.0",
+    "lint-staged": "^17.6.3",
     "typedoc": "^0.28.20",
-    "typedoc-plugin-markdown": "^4.12.0",
+    "typedoc-plugin-markdown": "^4.14.1",
     "typescript": "^5.9.3",
-    "vite": "^8.2.0",
-    "vite-plugin-dts": "^4.5.4",
-    "vitest": "^4.1.11"
+    "vite": "^8.4.0",
+    "vite-plugin-dts": "^5.1.2",
+    "vitest": "^5.1.2"
   },
   "lint-staged": {
-    "*.ts": "npm run lint"
+    "*.ts": "eslint --fix"
   }
 }

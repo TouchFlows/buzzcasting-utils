@@ -26,7 +26,10 @@ export default defineConfig({
     rolldownOptions: {
       output: { minify: true },
     },
-    //minify: "esbuild",
+    // minify: "esbuild",
   },
-  plugins: [dts({ rollupTypes: true })],
+  // Declarations are emitted per module and the package's `types` entry points
+  // at dist/index.d.ts; vite-plugin-dts 5 no longer bundles them into a single
+  // file (the old `rollupTypes` option is gone), so the entry is not renamed.
+  plugins: [dts()],
 });
