@@ -26,9 +26,17 @@ case "$1 $2" in
 	"api "*"check-runs?per_page=100")
 		case "$mode" in
 			check-error) echo "gh: HTTP 401: Bad credentials" >&2; exit 1 ;;
+			status-context) printf '{"check_runs":[]}\n' ;;
 			fail) printf '{"check_runs":[{"name":"secret scan / secret scan","status":"completed","conclusion":"failure"}]}\\n' ;;
 			*) printf '{"check_runs":[{"name":"secret scan / secret scan","status":"completed","conclusion":"success"}]}\\n' ;;
 		esac
+		;;
+	"api "*"commits/"*"/status")
+		if [ "$mode" = "status-context" ]; then
+			printf '{"state":"pending","statuses":[{"context":"secret scan / secret scan","state":"success"}]}\n'
+		else
+			printf '{"state":"pending","statuses":[]}\n'
+		fi
 		;;
 	*) echo "gh stub: unexpected $*" >&2; exit 1 ;;
 esac
@@ -297,6 +305,24 @@ describe("release branch gate", () => {
 		expect(result.stderr).toContain("cannot read the required checks");
 		expect(result.stderr).toContain("Forbidden");
 		expect(remoteRefs(repo.work).trim()).toBe("");
+	});
+
+	// A required context can be a plain commit status (the Statuses API) rather
+	// than a check run. This gate only reads check runs, so a status could never
+	// turn green in its eyes and the release would sit until the timeout.
+	it("stops at once when a required context is a plain commit status", () => {
+		const repo = repository();
+		repo.git("tag", "-a", "v1.0.0", "-m", "v1.0.0");
+
+		const started = Date.now();
+		const result = run(repo, "status-context", { RELEASE_CHECK_TIMEOUT: "120" });
+		const elapsed = Date.now() - started;
+
+		expect(result.status).toBe(2);
+		expect(result.stderr).toContain("is a plain commit status");
+		expect(result.stderr).not.toContain("timed out");
+		expect(elapsed).toBeLessThan(15000);
+		expect(remoteRefs(repo.work)).not.toContain("refs/heads/main");
 	});
 
 	// A gh auth failure during the poll used to look like "the check has not run

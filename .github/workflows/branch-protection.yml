@@ -1,0 +1,34 @@
+# main's protection is what makes the release gate real: enforce_admins stops an
+# administrator (every release push is one) from skipping the scan, and the
+# required context is what push-release-tag.sh waits for. Both live in remote
+# settings that no test covers, so a change is otherwise only noticed when a
+# release silently goes out unchecked. This fails the scheduled run instead.
+#
+# Reading branch protection needs Administration: read, which GITHUB_TOKEN does
+# not have - set the repository secret PROTECTION_TOKEN to a fine-grained PAT
+# with that permission. Without it the job fails with "no token" rather than
+# passing without checking anything. Manual run: Actions -> Branch protection.
+name: Branch protection
+
+on:
+  schedule:
+    - cron: '23 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  branch-protection:
+    name: branch protection
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check main still enforces admins and the scan
+        env:
+          GH_TOKEN: ${{ secrets.PROTECTION_TOKEN }}
+          PROTECTION_REPO: ${{ github.repository }}
+          PROTECTION_BRANCH: main
+          PROTECTION_CONTEXTS: secret scan / secret scan
+        run: bash scripts/check-main-protection.sh

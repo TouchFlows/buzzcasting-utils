@@ -131,11 +131,44 @@ required_checks() {
 	printf '%s' "$body"
 }
 
+# Whether a context is a plain commit status rather than a check run. Prints
+# absent, status:<state(s)>, or error:<why>.
+legacy_status_state() {
+	local slug=$1 name=$2 out err msg state
+	err=$(mktemp)
+	if ! out=$(gh api "repos/$slug/commits/$commit/status" 2>"$err"); then
+		msg=$(cat "$err" 2>/dev/null)
+		msg=${msg%%$'\n'*}
+		rm -f "$err"
+		printf 'error:%s' "${msg:-gh exited non-zero}"
+		return 0
+	fi
+	rm -f "$err"
+	state=$(printf '%s' "$out" | node -e '
+		const name = process.argv[1];
+		let body = {};
+		try { body = JSON.parse(require("node:fs").readFileSync(0, "utf8")); } catch {
+			process.stdout.write("error:cannot parse the commit status response");
+			process.exit(0);
+		}
+		const hits = (body.statuses || []).filter((entry) => entry.context === name);
+		if (!hits.length) { process.stdout.write("absent"); process.exit(0); }
+		process.stdout.write(`status:${hits.map((entry) => entry.state).join(",")}`);
+	' "$name") || {
+		printf 'error:cannot parse the commit status response'
+		return 0
+	}
+	printf '%s' "${state:-error:empty commit status response}"
+}
+
 # State of one required check on the release commit: absent, pending, success,
-# failed:<conclusion>, or error:<why>. Read from check runs, which is what a
-# required context from a GitHub Actions workflow is. A gh/API failure is
+# failed:<conclusion>, status:<state>, or error:<why>. Read from check runs, which
+# is what a required context from a GitHub Actions workflow is. A gh/API failure is
 # reported as error: rather than as absent, so the caller stops instead of
-# waiting for a check it can no longer see.
+# waiting for a check it can no longer see. A required context can also be a
+# plain commit status (the Statuses API, used by non-Actions CI); this gate reads
+# check runs only, so finding it there is reported at once rather than polled
+# against check runs that will never contain it.
 check_state() {
 	local slug=$1 name=$2 out err msg state
 	err=$(mktemp)
@@ -166,7 +199,14 @@ check_state() {
 		printf 'error:cannot parse the check-run response'
 		return 0
 	}
-	printf '%s' "${state:-error:empty check-run response}"
+	case "$state" in
+		absent)
+			# Nothing in check runs: it may be a plain commit status, which this gate
+			# can never see, so waiting for it would only run out the clock.
+			legacy_status_state "$slug" "$name"
+			;;
+		*) printf '%s' "${state:-error:empty check-run response}" ;;
+	esac
 }
 
 wait_for_checks() {
@@ -181,6 +221,9 @@ wait_for_checks() {
 				success) ;;
 				failed:*) fail "required check \"$check\" is ${state#failed:} on ${commit:0:7}; $branch and $tag were not pushed" ;;
 				error:*) fail "check-run poll failed on ${commit:0:7}: ${state#error:} - stopping instead of waiting out the timeout" ;;
+				status:*)
+					fail "required check \"$check\" is a plain commit status (${state#status:}), not a check run; this gate only reads check runs, so waiting for it could never succeed"
+					;;
 				absent|pending) waiting="$waiting $check" ;;
 				*) fail "unexpected state \"$state\" for required check \"$check\" on ${commit:0:7}" ;;
 			esac
