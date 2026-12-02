@@ -34,23 +34,33 @@ The gate fails closed. If `main` has no protection, protection that requires no 
 
 **Do not use `git push --follow-tags` for a release.** It silently skips a tag the remote already has, so a stray tag from an earlier attempt (or a hand-made one) leaves the release commit pushed and no workflow run at all - that happened on `v1.14.3`, where a pre-existing tag pointed at the previous release's commit and its own Release run had failed the tag-vs-version guard. `scripts/push-release-tag.sh` handles this instead: it refuses when the remote already has the tag as lightweight or at another commit, pushes `main` and `refs/tags/vX.Y.Z` explicitly, and fails unless the remote tag peels to `HEAD`. Run `git ls-remote --tags origin | grep vX.Y.Z` if you want to see the remote state before you start.
 
-## Consumers: pnpm's release-age gate (one exemption entry per package)
+## Consumers: pnpm's release-age gate (`pnpm run check:age-gate`)
 
-Every release reaches its consumers through pnpm 11's `minimumReleaseAge`: a version published less than 24 hours ago makes the consuming repo's lockfile fail verification with `ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION` the next time its dependencies are resolved. That includes a plain `pnpm run …`, whose dependency check verifies the lockfile. So each release needs a consumer-side exemption in every repo that depends on this package and is on the pnpm gate (`buzzcasting-app`, `axa`, `axagroup`, `customers/sncf` at the time of writing), edited in that repo's `pnpm-workspace.yaml`.
+Every release reaches its consumers through pnpm's `minimumReleaseAge`: a version published less than 24 hours ago makes the consuming repo's lockfile fail verification with `ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION` the next time its dependencies are resolved. That includes a plain `pnpm run …`, whose dependency check verifies the lockfile. So each release needs a consumer-side exemption in every repo that depends on this package and is on the pnpm gate (`buzzcasting-app`, `buzzcasting-storage`, `axa`, `axagroup`, `customers/sncf`, `backup` at the time of writing), held in that repo's `pnpm-workspace.yaml`.
 
-**The rule: one exemption entry per package, replaced on each bump, never appended.** pnpm's lockfile verifier collapses several `name@version` entries for the same package to the **first** one, so an appended new version is ignored and the gate still fails while `pnpm config list` shows every entry. Measured on 2026-11-26 with `buzzcasting-utils@1.14.3`: listing `1.14.2` and `1.14.3` as two lines failed with the violation; a single `buzzcasting-utils@1.14.2 || 1.14.3` entry passed.
+**Do not hand-edit the list.** Every pnpm consumer carries `scripts/check-age-gate.mjs` (canonical copy: `buzzcasting-storage/scripts/check-age-gate.mjs`) and a `check:age-gate` script, and CI runs it on every push and pull request. After bumping a consumer, run it there:
 
-```yaml
-# one entry, replaced on every bump:
-minimumReleaseAgeExclude:
-  - buzzcasting-utils@1.14.4
-# or a union, when a lockfile still resolves the older version:
-#   - buzzcasting-utils@1.14.3 || 1.14.4
+```bash
+pnpm run check:age-gate
 ```
 
-- The exemption is **temporary**: once the version is a day old it passes on its own, so drop the entry on the next bump rather than accumulating holes in the gate.
-- Verify it, don't assume it: copy the consumer's `package.json`, `pnpm-lock.yaml` and `pnpm-workspace.yaml` to a scratch directory and run `pnpm install --frozen-lockfile`. With the entry it must exit 0; remove the entry and it must fail with the violation. If it still passes without the entry, the entry is not doing the work you think it is.
-- In a non-TTY shell this repo's own `pnpm run` can abort with `ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY`; `CI=true pnpm …` bypasses the prompt.
+It asks pnpm's own verifier which lockfile entries are inside the release-age window and compares that with the exemptions. When they disagree it exits 1 and prints the exact block to paste into `pnpm-workspace.yaml`; when they agree it exits 0. It also fails on an exemption naming a version the lockfile no longer resolves, which is exactly what a bump leaves behind.
+
+The check runs pnpm against a throwaway `cacheDir`, because a warm pnpm cache lets `install` answer "Already up to date" and skip the policy check entirely.
+
+**One entry per package, never two lines.** pnpm's lockfile verifier collapses several `name@version` entries for the same package to the **first** one, so an appended second line is ignored and the gate still fails while `pnpm config list` shows every entry. Measured on 2026-11-26 with `buzzcasting-utils@1.14.3`: listing `1.14.2` and `1.14.3` as two lines failed with the violation; a single `buzzcasting-utils@1.14.2 || 1.14.3` entry passed. pnpm 11.5.2 itself appends that second line if you let it write the entry; 11.22.0 and later merge the two into one union instead, which is why the check refuses both versions sitting on separate lines.
+
+```yaml
+# what the check prints, and what belongs in pnpm-workspace.yaml:
+minimumReleaseAgeExclude:
+  - buzzcasting-utils@1.14.6
+# a union, when the lockfile resolves more than one copy:
+#   - buzzcasting-utils@1.14.4 || 1.14.6
+```
+
+- The exemption is **temporary**: once the version is a day old it passes on its own, and the next bump removes it from the lockfile, at which point the check reports it as stale rather than letting it linger.
+- A resolving command writes the entry for you: `pnpm update <pkg>@<version>` (or `pnpm add`) adds it, while a hand-edited `package.json` followed by `install` does not — that install fails verification instead.
+- In a non-TTY shell a `pnpm run` can abort with `ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY`; `CI=true pnpm …` bypasses the prompt (the check sets it itself).
 
 ## What's unchanged
 
