@@ -1,9 +1,10 @@
 name: Release
 
 # Publishes to npm via Trusted Publishing (OIDC) - no NPM_TOKEN secret involved.
-# Triggered by pushing a version tag, which `npm run release`'s `changelogen
-# --release && git push --follow-tags` already does locally. See
-# documentation/release-process.md.
+# Triggered by pushing a version tag, which `npm run release` does locally via
+# `changelogen --release --no-github && scripts/push-release-tag.sh` (that
+# script pushes refs/tags/vX.Y.Z explicitly and verifies it peels to the release
+# commit). See documentation/release-process.md.
 
 on:
   push:
@@ -32,6 +33,20 @@ jobs:
       - run: pnpm run lint
       - run: pnpm run build
       - run: pnpm run test
+      # A lightweight vX.Y.Z tag is what a stray release left on this repo: the
+      # tag pointed at main before the release commit was pushed, so the
+      # published source would never have matched the tag. Refuse it before npm
+      # sees it, whatever created it (a hand push, or the releases API).
+      - name: Verify the pushed tag is annotated
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          kind=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${GITHUB_REF_NAME}" --jq .object.type)
+          if [ "$kind" != "tag" ]; then
+            echo "Tag $GITHUB_REF_NAME is a $kind ref, not an annotated tag - refusing to publish."
+            echo "Create it with: git tag -a $GITHUB_REF_NAME && git push origin refs/tags/$GITHUB_REF_NAME"
+            exit 1
+          fi
       - name: Verify tag matches package.json version
         run: |
           PKG_VERSION="v$(node -p "require('./package.json').version")"
