@@ -16,8 +16,8 @@ src/
 All three are re-exported from the package root:
 
 ```ts
-import { IQuery, IResponse, ISeries } from 'buzzcasting-utils'   // interfaces
-import { API, CSS, EVENTS, STORAGE } from 'buzzcasting-utils'    // enums
+import { IQuery, IResponse, ISeries } from 'buzzcasting-utils' // interfaces
+import { API, CSS, EVENTS, STORAGE } from 'buzzcasting-utils' // enums
 import { html2json, json2html, uniq, log, hashSum } from 'buzzcasting-utils' // utils
 ```
 
@@ -39,7 +39,8 @@ npm run build           # tsc && vite build -> dist/
 npm test                # vitest --run
 npm run test:watch
 npm run test:coverage
-npm run lint             # eslint . --fix
+npm run lint             # eslint . (check only)
+npm run lint:fix         # eslint . --fix
 npm run docs             # regenerate docs/ (typedoc)
 npm run release         # bump version, changelog, tag, push - CI publishes to npm
 ```

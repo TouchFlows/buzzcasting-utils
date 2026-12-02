@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { cloudToGraph, seriesToGraph } from '../src/utils/graph-normalize'
-import { ICloud } from '../src/interfaces/ICloud'
-import { ISeries } from '../src/interfaces/ISeries'
+import type { ICloud } from '../src/interfaces/ICloud'
+import type { ISeries } from '../src/interfaces/ISeries'
 
 describe('seriesToGraph', () => {
   it('normalizes the series-echarts items[i].data[] convention into items[i].points[]', () => {

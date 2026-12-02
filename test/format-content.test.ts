@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { IMessage } from '../src/interfaces/IMessages'
+import type { IMessage } from '../src/interfaces/IMessages'
 import { formatContent } from '../src/utils/format-content'
 
 /**

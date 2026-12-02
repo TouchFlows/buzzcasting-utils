@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { IMessage } from '../src/interfaces/IMessages'
+import type { IMessage } from '../src/interfaces/IMessages'
 import { sanitize } from '../src/utils/sanitize'
 
 /**
