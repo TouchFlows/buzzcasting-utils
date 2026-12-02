@@ -25,31 +25,19 @@ case "$1 $2" in
 esac
 `;
 
-function stub() {
+function run(mode: string) {
 	const bin = mkdtempSync(join(tmpdir(), "main-protection-"));
 	writeFileSync(join(bin, "gh"), GH_STUB);
 	chmodSync(join(bin, "gh"), 0o755);
-	return bin;
-}
-
-function run(mode: string, options: { withToken?: boolean } = {}) {
-	const { withToken = true } = options;
-	const env: Record<string, string | undefined> = {
-		...process.env,
-		PATH: `${stub()}:${process.env.PATH ?? ""}`,
-		GH_MODE: mode,
-		PROTECTION_REPO: "test/repo",
-		PROTECTION_BRANCH: "main",
-		PROTECTION_CONTEXTS: "secret scan / secret scan",
-	};
-	if (withToken) {
-		env.GH_TOKEN = "stub-token";
-	}
-	else {
-		delete env.GH_TOKEN;
-		delete env.GITHUB_TOKEN;
-	}
-	return spawnSync("bash", [script], { encoding: "utf8", env });
+	return spawnSync("bash", [script], {
+		encoding: "utf8",
+		env: {
+			...process.env,
+			PATH: `${bin}:${process.env.PATH ?? ""}`,
+			GH_MODE: mode,
+			GH_TOKEN: "stub-token",
+		},
+	});
 }
 
 // main's protection is the only thing making the release gate real, and it lives
@@ -83,16 +71,7 @@ describe("main protection audit", () => {
 		expect(result.stderr).toContain("has no branch protection");
 	});
 
-	// A green run that checked nothing is worse than a red one.
-	it("fails closed when no token is available", () => {
-		const result = run("ok", { withToken: false });
-
-		expect(result.status).toBe(3);
-		expect(result.stderr).toContain("no token");
-		expect(result.stderr).toContain("PROTECTION_TOKEN");
-	});
-
-	it("explains the missing permission when the token cannot read protection", () => {
+	it("fails hard when the token cannot read protection", () => {
 		const result = run("forbidden");
 
 		expect(result.status).toBe(3);

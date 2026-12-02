@@ -1,79 +1,57 @@
 #!/usr/bin/env bash
-# Fail when main's protection no longer enforces what the release gate relies on.
+# Fail when main's branch protection no longer enforces what the release gate
+# relies on: enforce_admins on, and the "secret scan / secret scan" context
+# required. Both live in remote settings no test covers, so a change is
+# otherwise only noticed when a release ships unchecked.
 #
-# The release script refuses to push unless it can see main's required check, so
-# a protection change is only caught at release time - after the work is done.
-# This check runs on a schedule instead: it reads main's protection and fails
-# when enforce_admins has been turned off, when the required status check is
-# gone, or when protection itself is gone. Those are the three ways the hole
-# that shipped v1.14.7 reopens.
-#
-# Reading branch protection needs administration permission, which the workflow's
-# own GITHUB_TOKEN does not have, so the workflow passes a PROTECTION_TOKEN
-# secret (fine-grained PAT with Administration: read). Without it this exits 3
-# and says so, rather than reporting a clean bill of health it never checked.
+# Reading branch protection needs Administration: read, which GITHUB_TOKEN does
+# not have. The workflow passes PROTECTION_TOKEN and skips with a notice when it
+# is unset, so a token that is present but cannot read is an error, not a skip.
 #
 # Usage: check-main-protection.sh
 # Exit: 0 gated as expected, 1 a rule was lost, 2 misconfigured, 3 could not read.
 set -uo pipefail
 
-repo="${PROTECTION_REPO:-}"
-branch="${PROTECTION_BRANCH:-main}"
-expected="${PROTECTION_CONTEXTS:-secret scan / secret scan}"
+required="secret scan / secret scan"
 
-if [ -z "${GH_TOKEN:-}" ] && [ -z "${GITHUB_TOKEN:-}" ]; then
-	echo "main-protection: no token; set PROTECTION_TOKEN to a token with Administration: read" >&2
-	exit 3
-fi
-
-if [ -z "$repo" ]; then
-	repo=$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null) || repo=""
-fi
+repo=$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null) || repo=""
 [ -n "$repo" ] ||
-	{ echo "main-protection: cannot resolve the repository; set PROTECTION_REPO=owner/name" >&2; exit 2; }
+	{ echo "main-protection: cannot resolve the repository; run this inside the checkout" >&2; exit 2; }
 
-err=$(mktemp)
-if ! json=$(gh api "repos/$repo/branches/$branch/protection" 2>"$err"); then
-	msg=$(cat "$err" 2>/dev/null)
-	msg=${msg%%$'\n'*}
-	rm -f "$err"
+if ! json=$(gh api "repos/$repo/branches/main/protection" 2>&1); then
+	msg=${json%%$'\n'*}
+	if [[ "$msg" == *"Branch not protected"* ]]; then
+		echo "main-protection: $repo:main has no branch protection; nothing gates the release" >&2
+		exit 1
+	fi
+	hint=""
 	case "$msg" in
-		*"Branch not protected"*|*"Not Found"*|*"404"*)
-			echo "main-protection: $repo:$branch has no branch protection; nothing gates the release" >&2
-			exit 1
-			;;
-		*"403"*|*"Forbidden"*|*"not accessible"*|*"Resource not accessible"*)
-			echo "main-protection: cannot read branch protection of $repo:$branch - $msg" >&2
-			echo "main-protection: PROTECTION_TOKEN needs Administration: read on this repository" >&2
-			exit 3
+		*"403"*|*"Forbidden"*|*"Resource not accessible"*)
+			hint=" (PROTECTION_TOKEN needs Administration: read on this repository)"
 			;;
 	esac
-	echo "main-protection: cannot read branch protection of $repo:$branch: ${msg:-gh failed with no message}" >&2
+	echo "main-protection: cannot read branch protection of $repo:main: ${msg:-gh failed with no message}$hint" >&2
 	exit 3
 fi
-rm -f "$err"
 
-EXPECTED="$expected" REPO="$repo" BRANCH="$branch" node -e '
-	const body = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
-	const expected = (process.env.EXPECTED || "").split("\n").map((line) => line.trim()).filter(Boolean);
-	const problems = [];
+if ! node -e '
+const body = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+const required = "secret scan / secret scan";
+const contexts = body.required_status_checks?.contexts ?? [];
+const problems = [];
 
-	if (!body.enforce_admins || body.enforce_admins.enabled !== true) {
-		problems.push("enforce_admins is off, so an administrator can push without the required checks");
-	}
+if (body.enforce_admins?.enabled !== true) {
+	problems.push("enforce_admins is off, so an administrator can push without the required checks");
+}
+if (!contexts.includes(required)) {
+	problems.push(`required status check "${required}" is missing (required now: ${contexts.join(", ") || "none"})`);
+}
 
-	const contexts = (body.required_status_checks && body.required_status_checks.contexts) || [];
-	for (const context of expected) {
-		if (!contexts.includes(context)) {
-			problems.push(`required status check "${context}" is missing (required now: ${contexts.join(", ") || "none"})`);
-		}
-	}
+for (const problem of problems) console.error(`main-protection: ${problem}`);
+process.exit(problems.length ? 1 : 0);
+' <<<"$json"; then
+	echo "main-protection: main no longer guarantees the release gate; restore it before the next release (see documentation/release-process.md)" >&2
+	exit 1
+fi
 
-	if (problems.length) {
-		for (const problem of problems) console.error(`main-protection: ${problem}`);
-		console.error(`main-protection: restore it before the next release; see documentation/release-process.md`);
-		process.exit(1);
-	}
-
-	console.log(`main-protection: ${process.env.REPO}:${process.env.BRANCH} enforces admins and requires ${expected.join(", ")}`);
-' <<<"$json"
+echo "main-protection: $repo:main enforces admins and requires $required"
