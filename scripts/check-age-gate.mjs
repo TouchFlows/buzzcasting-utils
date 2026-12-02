@@ -35,6 +35,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import process from 'node:process'
 
 const EXIT_OK = 0
 const EXIT_MISMATCH = 1
@@ -66,8 +67,8 @@ if (gate.unusable) {
 
 const missing = new Map() // package -> Set(version) rejected but not covered
 for (const { name, version, publishedAt } of gate.violations) {
-  if (isCovered(name, version, entries)) continue
-  if (!missing.has(name)) missing.set(name, new Map())
+  if (isCovered(name, version, entries)) { continue }
+  if (!missing.has(name)) { missing.set(name, new Map()) }
   missing.get(name).set(version, publishedAt)
 }
 
@@ -76,7 +77,7 @@ for (const { name, version, publishedAt } of gate.violations) {
 // line entirely, so stale versions accumulate unless something removes them.
 const unresolved = [] // [{ name, version, raw }]
 for (const entry of entries) {
-  if (entry.negated || entry.bare) continue
+  if (entry.negated || entry.bare) { continue }
   for (const version of entry.versions) {
     if (!resolved.has(entry.name, version)) {
       unresolved.push({ name: entry.name, version, raw: entry.raw })
@@ -95,23 +96,23 @@ if (missing.size === 0 && unresolved.length === 0) {
 
 const desired = new Map() // package -> Set(version), in insertion order
 for (const entry of entries) {
-  if (entry.negated || entry.bare) continue // name/glob entries are intentional
-  if (!desired.has(entry.name)) desired.set(entry.name, new Set())
+  if (entry.negated || entry.bare) { continue } // name/glob entries are intentional
+  if (!desired.has(entry.name)) { desired.set(entry.name, new Set()) }
   for (const version of entry.versions) {
-    if (resolved.has(entry.name, version)) desired.get(entry.name).add(version)
+    if (resolved.has(entry.name, version)) { desired.get(entry.name).add(version) }
   }
 }
 for (const [name, versions] of missing) {
-  if (!desired.has(name)) desired.set(name, new Set())
-  for (const version of versions.keys()) desired.get(name).add(version)
+  if (!desired.has(name)) { desired.set(name, new Set()) }
+  for (const version of versions.keys()) { desired.get(name).add(version) }
 }
 for (const [name, versions] of [...desired]) {
-  if (versions.size === 0) desired.delete(name)
+  if (versions.size === 0) { desired.delete(name) }
 }
 
 const keptBare = entries.filter((entry) => entry.bare || entry.negated)
 const lines = []
-for (const entry of keptBare) lines.push(entry.raw)
+for (const entry of keptBare) { lines.push(entry.raw) }
 for (const [name, versions] of [...desired].sort(([a], [b]) => a.localeCompare(b))) {
   lines.push(`${name}@${[...versions].sort(compareVersions).join(' || ')}`)
 }
@@ -130,7 +131,7 @@ if (unresolved.length > 0) {
   problems.push(
     `${unresolved.length} exemption ${unresolved.length === 1 ? 'names a version' : 'versions'} the lockfile no longer resolves`,
   )
-  for (const { name, version } of unresolved) problems.push(`  ${name}@${version}`)
+  for (const { name, version } of unresolved) { problems.push(`  ${name}@${version}`) }
 }
 
 console.error(`check-age-gate: ${repoName}: ${problems.join('\n')}`)
@@ -190,7 +191,7 @@ function runGate() {
       /^\s+(\S+) was published at (\S+?), within the minimumReleaseAge cutoff/gm
     for (const match of output.matchAll(line)) {
       const at = match[1].lastIndexOf('@')
-      if (at <= 0) continue
+      if (at <= 0) { continue }
       violations.push({
         name: match[1].slice(0, at),
         version: match[1].slice(at + 1),
@@ -198,9 +199,9 @@ function runGate() {
       })
     }
 
-    if (result.status === 0) return { unusable: false, output, violations }
+    if (result.status === 0) { return { unusable: false, output, violations } }
     // a gate failure is expected here; anything else means we cannot judge
-    if (violations.length > 0) return { unusable: false, output, violations }
+    if (violations.length > 0) { return { unusable: false, output, violations } }
     return { unusable: true, output }
   } finally {
     rmSync(cacheDir, { recursive: true, force: true })
@@ -215,15 +216,17 @@ function readExcludeEntries(yaml) {
       inBlock = true
       continue
     }
-    if (!inBlock) continue
-    if (line.trim() === '') continue
+    if (!inBlock) { continue }
+    if (line.trim() === '') { continue }
     if (!/^\s/.test(line)) {
       inBlock = false
       continue
     }
-    const item = line.match(/^\s*-\s*(.+?)\s*$/)
-    if (!item) continue
-    entries.push(parseEntry(unquote(item[1].replace(/\s+#.*$/, ''))))
+    const item = line.trimStart()
+    if (!item.startsWith('-')) { continue }
+    const value = item.slice(1).trim()
+    if (value === '') { continue }
+    entries.push(parseEntry(unquote(value.replace(/\s+#.*$/, ''))))
   }
   return entries
 }
@@ -247,16 +250,16 @@ function parseEntry(raw) {
 
 function isCovered(name, version, entries) {
   return entries.some((entry) => {
-    if (entry.negated) return false
-    if (entry.name !== name) return false
-    if (entry.bare) return true // a bare name exempts every version
+    if (entry.negated) { return false }
+    if (entry.name !== name) { return false }
+    if (entry.bare) { return true } // a bare name exempts every version
     return entry.versions.some((part) => versionMatches(part, version))
   })
 }
 
 function versionMatches(pattern, version) {
   const cleaned = pattern.replace(/^[=v]/, '')
-  if (!/[*?x]/.test(cleaned)) return cleaned === version
+  if (!/[*?x]/.test(cleaned)) { return cleaned === version }
   const source = cleaned
     .replace(/[.+^${}()|[\]\\]/g, '\\$&')
     .replace(/\*/g, '[^.]*')
@@ -268,11 +271,16 @@ function versionMatches(pattern, version) {
 function readResolvedVersions(lock) {
   const byName = new Map()
   for (const line of lock.split(/\r?\n/)) {
-    const match = line.match(/^ {2}(@?[^\s:]+?)@([^\s:]+):/)
-    if (!match) continue
-    const name = match[1]
-    const version = match[2].split('(')[0] // drop a peer-dependency suffix
-    if (!byName.has(name)) byName.set(name, new Set())
+    // Lockfile keys are `  name@version:` (optionally quoted, peers in parens).
+    if (!line.startsWith('  ') || line.startsWith('   ')) { continue }
+    const key = line.slice(2).trim()
+    if (!key.endsWith(':')) { continue }
+    const spec = unquote(key.slice(0, -1))
+    const at = spec.indexOf('@', spec.startsWith('@') ? 1 : 0)
+    if (at <= 0) { continue }
+    const name = spec.slice(0, at)
+    const version = spec.slice(at + 1).split('(')[0] // drop a peer-dependency suffix
+    if (!byName.has(name)) { byName.set(name, new Set()) }
     byName.get(name).add(version)
   }
   return {
@@ -288,10 +296,10 @@ function compareVersions(a, b) {
     const y = Number(right[i] ?? 0)
     if (Number.isNaN(x) || Number.isNaN(y)) {
       const order = String(left[i] ?? '').localeCompare(String(right[i] ?? ''))
-      if (order !== 0) return order
+      if (order !== 0) { return order }
       continue
     }
-    if (x !== y) return x - y
+    if (x !== y) { return x - y }
   }
   return 0
 }
