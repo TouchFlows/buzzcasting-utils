@@ -1,0 +1,9 @@
+minimumReleaseAgeExcludePrune: true
+trustPolicy: no-downgrade
+shellEmulator: true
+
+globalShims:
+  bun: auto
+  deno: auto
+  node: auto
+  pnpm: auto
