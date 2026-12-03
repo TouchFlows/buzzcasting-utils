@@ -79,6 +79,11 @@ const WORKFLOW_DIR = path.join(".github", "workflows");
 // it would report every copy as drifted.
 const CANONICAL_REPO = "TouchFlows/buzzcasting-storage";
 
+// What the copy step has to pass. secrets is empty in a fork pull request, so
+// secrets.GITHUB_TOKEN leaves the step anonymous there; github.token is present
+// in both cases, read-only, which is all reading a public repo needs.
+const COPY_TOKEN = "$" + "{{ github.token }}";
+
 // Copied into every pnpm repo, byte-for-byte. Each repo's eslint ignores them,
 // so no formatter rewrites a copy and a byte digest is enough.
 const SHARED_FILES = [
@@ -152,16 +157,19 @@ export function pinnedVersions(workflowText) {
  * The step that runs the copy check, and whether it passes a token.
  *
  * The check only guards a copy if its own step runs, so the step is held to
- * three things the workflow text can prove: it exists, it carries a token, and
- * it sits before `pnpm/action-setup` (so a bad pin fails before the setup does).
- * A fork pull request gets no `secrets`, which is why the token has to be
- * `${{ github.token }}`: an empty one leaves the step anonymous, and the
- * anonymous limit answers 403, which the fail-closed check reports as red.
+ * three things the workflow text can prove: some workflow runs it, it passes
+ * the token a fork pull request also receives, and in a workflow that also runs
+ * `pnpm/action-setup` it sits first, so its failure arrives before the setup's.
+ *
+ * A workflow that sets up pnpm without running the check is deliberately
+ * allowed -- storage's release.yml is one. A `version:` there is already read by
+ * the pin rule from the workflow that does run the check, so it fails the push
+ * long before a tag is built, and a second fetch on every tag buys nothing.
  *
  * @param {string} workflowText
- * @returns {{ line: number, token: boolean } | null} the 1-based line of the
- *   step's `run:` and whether a `GITHUB_TOKEN` sits inside that step, or null
- *   when this workflow does not run the check
+ * @returns {{ line: number, token: string | null } | null} the 1-based line of
+ *   the step's `run:` and the `GITHUB_TOKEN` value inside that step (null when
+ *   it passes none), or null when this workflow does not run the check
  */
 export function copyStep(workflowText) {
 	const lines = workflowText.split(/\r?\n/);
@@ -173,7 +181,7 @@ export function copyStep(workflowText) {
 		}
 		const leading = run[1].length;
 		const stepIndent = /^\s*-\s+/.test(lines[i]) ? leading : Math.max(leading - 2, 0);
-		let token = false;
+		let token = null;
 		for (let j = i + 1; j < lines.length; j += 1) {
 			const line = lines[j];
 			if (line.trim() === "") {
@@ -182,8 +190,9 @@ export function copyStep(workflowText) {
 			if (/^\s*/.exec(line)[0].length <= stepIndent) {
 				break;
 			}
-			if (/^\s*GITHUB_TOKEN:/.test(line)) {
-				token = true;
+			const found = /^\s*GITHUB_TOKEN:[ \t]*(\S.*)$/.exec(line);
+			if (found) {
+				token = found[1].trim();
 			}
 		}
 		return { line: i + 1, token };
@@ -255,12 +264,18 @@ function main() {
 			continue;
 		}
 		copies += 1;
-		if (!step.token) {
+		if (step.token === null) {
 			problems.push({
 				name,
 				line: step.line,
 				message:
 					"the --copies step passes no GITHUB_TOKEN, so a fork pull request runs it anonymously and the anonymous limit answers 403",
+			});
+		} else if (step.token !== COPY_TOKEN) {
+			problems.push({
+				name,
+				line: step.line,
+				message: `the --copies step passes ${step.token} as GITHUB_TOKEN, which a fork pull request does not get; it has to be ${COPY_TOKEN}`,
 			});
 		}
 		const setup = actionSetupLine(text);
