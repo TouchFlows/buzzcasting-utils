@@ -30,6 +30,10 @@
  * This file is copied into every pnpm repo; buzzcasting-storage/scripts holds
  * the canonical version. Keep the copies in step: the logic is identical, and
  * only the formatting of this copy follows this repo's eslint config.
+ *
+ * The module is importable: importing it only defines pnpmInstallCommand(),
+ * which a unit test uses to pin the win32 spawn shape. The check itself runs
+ * only when this file is the entry point.
  */
 
 import { spawnSync } from "node:child_process";
@@ -42,153 +46,21 @@ const EXIT_OK = 0;
 const EXIT_MISMATCH = 1;
 const EXIT_UNUSABLE = 2;
 
-const repoDir = path.resolve(process.argv[2] ?? process.cwd());
-const workspaceFile = path.join(repoDir, "pnpm-workspace.yaml");
-const lockfile = path.join(repoDir, "pnpm-lock.yaml");
-const repoName = path.basename(repoDir);
-
-if (!existsSync(workspaceFile) || !existsSync(lockfile)) {
-	console.error(
-		`check-age-gate: ${repoName}: needs both pnpm-workspace.yaml and pnpm-lock.yaml`,
-	);
-	process.exit(EXIT_UNUSABLE);
-}
-
-const entries = readExcludeEntries(readFileSync(workspaceFile, "utf8"));
-const resolved = readResolvedVersions(readFileSync(lockfile, "utf8"));
-const gate = runGate();
-
-if (gate.unusable) {
-	console.error(`check-age-gate: ${repoName}: could not verify the lockfile`);
-	console.error(indent(gate.output.trim().split("\n").slice(-8).join("\n"), "  "));
-	process.exit(EXIT_UNUSABLE);
-}
-
-// --- compare what pnpm rejects against what the workspace file exempts ------
-
-const missing = new Map(); // package -> Set(version) rejected but not covered
-for (const { name, version, publishedAt } of gate.violations) {
-	if (isCovered(name, version, entries)) {
-		continue;
-	}
-	if (!missing.has(name)) {
-		missing.set(name, new Map());
-	}
-	missing.get(name).set(version, publishedAt);
-}
-
-// An entry that names a version the lockfile no longer resolves is a leftover:
-// pnpm merges append-style edits into a union, and 11.5.2 appends a second
-// line entirely, so stale versions accumulate unless something removes them.
-const unresolved = []; // [{ name, version, raw }]
-for (const entry of entries) {
-	if (entry.negated || entry.bare) {
-		continue;
-	}
-	for (const version of entry.versions) {
-		if (!resolved.has(entry.name, version)) {
-			unresolved.push({ name: entry.name, version, raw: entry.raw });
-		}
-	}
-}
-
-if (missing.size === 0 && unresolved.length === 0) {
-	console.log(
-		`check-age-gate: ${repoName}: ok (every lockfile entry inside the release-age window is exempted, no stale exemptions)`,
-	);
-	process.exit(EXIT_OK);
-}
-
-// --- build the block that should be in pnpm-workspace.yaml ------------------
-
-const desired = new Map(); // package -> Set(version), in insertion order
-for (const entry of entries) {
-	if (entry.negated || entry.bare) {
-		continue;
-	} // name/glob entries are intentional
-	if (!desired.has(entry.name)) {
-		desired.set(entry.name, new Set());
-	}
-	for (const version of entry.versions) {
-		if (resolved.has(entry.name, version)) {
-			desired.get(entry.name).add(version);
-		}
-	}
-}
-for (const [name, versions] of missing) {
-	if (!desired.has(name)) {
-		desired.set(name, new Set());
-	}
-	for (const version of versions.keys()) {
-		desired.get(name).add(version);
-	}
-}
-for (const [name, versions] of [...desired]) {
-	if (versions.size === 0) {
-		desired.delete(name);
-	}
-}
-
-const keptBare = entries.filter((entry) => entry.bare || entry.negated);
-const lines = [];
-for (const entry of keptBare) {
-	lines.push(entry.raw);
-}
-for (const [name, versions] of [...desired].sort(([a], [b]) => a.localeCompare(b))) {
-	lines.push(`${name}@${[...versions].sort(compareVersions).join(" || ")}`);
-}
-
-const problems = [];
-if (missing.size > 0) {
-	const count = [...missing.values()].reduce((sum, versions) => sum + versions.size, 0);
-	problems.push(`${count} lockfile ${count === 1 ? "entry is" : "entries are"} inside the release-age window and not exempted`);
-	for (const [name, versions] of missing) {
-		for (const [version, publishedAt] of versions) {
-			problems.push(`  ${name}@${version}  (published ${publishedAt})`);
-		}
-	}
-}
-if (unresolved.length > 0) {
-	problems.push(
-		`${unresolved.length} exemption ${unresolved.length === 1 ? "names a version" : "versions"} the lockfile no longer resolves`,
-	);
-	for (const { name, version } of unresolved) {
-		problems.push(`  ${name}@${version}`);
-	}
-}
-
-console.error(`check-age-gate: ${repoName}: ${problems.join("\n")}`);
-console.error("");
-console.error(
-	"Write exactly this under `minimumReleaseAgeExclude:` in pnpm-workspace.yaml.",
-);
-console.error(
-	"One entry per package: pnpm collapses several entries for the same package to",
-);
-console.error("the first one, so a second line for a package is ignored.");
-console.error("");
-const block = ["minimumReleaseAgeExclude:", ...lines.map((line) => `  - ${line}`)];
-console.error(block.join("\n"));
-if (lines.length === 0) {
-	console.error("");
-	console.error("(no exemptions are needed: remove the `minimumReleaseAgeExclude:` key)");
-}
-process.exit(EXIT_MISMATCH);
-
-// --- helpers ---------------------------------------------------------------
-
-function runGate() {
-	// pnpm records a passing verification in its metadata cache and then answers
-	// "Already up to date" without checking the policies again -- `install` alone
-	// in a warm repo never re-verifies (and --no-trust-lockfile does not override
-	// that on 11.5.2). A throwaway cache dir makes every run a cold one, so the
-	// gate is really evaluated instead of recalled.
-	const cacheDir = mkdtempSync(path.join(tmpdir(), "check-age-gate-"));
-	// Windows only ships `pnpm` as a `pnpm.cmd` shim, and Node refuses to spawn a
-	// .cmd directly (EINVAL), so a shell is required there. A shell takes a single
-	// command line and concatenates it without escaping, so the cache dir -- the
-	// one argument that can contain spaces -- is quoted for it explicitly.
-	const useShell = process.platform === "win32";
+/**
+ * The install that makes pnpm re-verify the lockfile, as the argv spawnSync
+ * takes. Windows only ships `pnpm` as a `pnpm.cmd` shim, and Node refuses to
+ * spawn a .cmd directly (EINVAL), so a shell is required there. A shell takes a
+ * single command line and concatenates it without escaping, so the cache dir --
+ * the one argument that can contain spaces -- is quoted for it explicitly, and
+ * the argv handed to spawnSync stays empty so nothing is appended unquoted.
+ * Exported so a unit test fails fast if this shape regresses.
+ *
+ * @param {{ platform: NodeJS.Platform, cacheDir: string }} options
+ * @returns {{ command: string, args: string[], shell: boolean }} the bin, the
+ *   argv to spawn it with, and whether Node needs a shell for it
+ */
+export function pnpmInstallCommand({ platform, cacheDir }) {
+	const useShell = platform === "win32";
 	const args = [
 		"install",
 		"--frozen-lockfile",
@@ -197,21 +69,171 @@ function runGate() {
 		"--no-trust-lockfile",
 		useShell ? `--config.cacheDir="${cacheDir}"` : `--config.cacheDir=${cacheDir}`,
 	];
-	const bin = useShell ? ["pnpm.cmd", ...args].join(" ") : "pnpm";
-	try {
-		const result = spawnSync(
-			bin,
-			useShell ? [] : args,
-			{
-				cwd: repoDir,
-				encoding: "utf8",
-				maxBuffer: 64 * 1024 * 1024,
-				// Node only runs a .cmd shim through a shell (Windows; see above)
-				shell: useShell,
-				// a TTY-less pnpm prompts before destructive steps; CI mode does not
-				env: { ...process.env, CI: "true" },
-			},
+	return {
+		command: useShell ? ["pnpm.cmd", ...args].join(" ") : "pnpm",
+		args: useShell ? [] : args,
+		shell: useShell,
+	};
+}
+
+function main() {
+	const repoDir = path.resolve(process.argv[2] ?? process.cwd());
+	const workspaceFile = path.join(repoDir, "pnpm-workspace.yaml");
+	const lockfile = path.join(repoDir, "pnpm-lock.yaml");
+	const repoName = path.basename(repoDir);
+
+	if (!existsSync(workspaceFile) || !existsSync(lockfile)) {
+		console.error(
+			`check-age-gate: ${repoName}: needs both pnpm-workspace.yaml and pnpm-lock.yaml`,
 		);
+		process.exit(EXIT_UNUSABLE);
+	}
+
+	const entries = readExcludeEntries(readFileSync(workspaceFile, "utf8"));
+	const resolved = readResolvedVersions(readFileSync(lockfile, "utf8"));
+	const gate = runGate(repoDir);
+
+	if (gate.unusable) {
+		console.error(`check-age-gate: ${repoName}: could not verify the lockfile`);
+		console.error(indent(gate.output.trim().split("\n").slice(-8).join("\n"), "  "));
+		process.exit(EXIT_UNUSABLE);
+	}
+
+	// --- compare what pnpm rejects against what the workspace file exempts ------
+
+	const missing = new Map(); // package -> Set(version) rejected but not covered
+	for (const { name, version, publishedAt } of gate.violations) {
+		if (isCovered(name, version, entries)) {
+			continue;
+		}
+		if (!missing.has(name)) {
+			missing.set(name, new Map());
+		}
+		missing.get(name).set(version, publishedAt);
+	}
+
+	// An entry that names a version the lockfile no longer resolves is a leftover:
+	// pnpm merges append-style edits into a union, and 11.5.2 appends a second
+	// line entirely, so stale versions accumulate unless something removes them.
+	const unresolved = []; // [{ name, version, raw }]
+	for (const entry of entries) {
+		if (entry.negated || entry.bare) {
+			continue;
+		}
+		for (const version of entry.versions) {
+			if (!resolved.has(entry.name, version)) {
+				unresolved.push({ name: entry.name, version, raw: entry.raw });
+			}
+		}
+	}
+
+	if (missing.size === 0 && unresolved.length === 0) {
+		console.log(
+			`check-age-gate: ${repoName}: ok (every lockfile entry inside the release-age window is exempted, no stale exemptions)`,
+		);
+		process.exit(EXIT_OK);
+	}
+
+	// --- build the block that should be in pnpm-workspace.yaml ------------------
+
+	const desired = new Map(); // package -> Set(version), in insertion order
+	for (const entry of entries) {
+		if (entry.negated || entry.bare) {
+			continue;
+		} // name/glob entries are intentional
+		if (!desired.has(entry.name)) {
+			desired.set(entry.name, new Set());
+		}
+		for (const version of entry.versions) {
+			if (resolved.has(entry.name, version)) {
+				desired.get(entry.name).add(version);
+			}
+		}
+	}
+	for (const [name, versions] of missing) {
+		if (!desired.has(name)) {
+			desired.set(name, new Set());
+		}
+		for (const version of versions.keys()) {
+			desired.get(name).add(version);
+		}
+	}
+	for (const [name, versions] of [...desired]) {
+		if (versions.size === 0) {
+			desired.delete(name);
+		}
+	}
+
+	const keptBare = entries.filter((entry) => entry.bare || entry.negated);
+	const lines = [];
+	for (const entry of keptBare) {
+		lines.push(entry.raw);
+	}
+	for (const [name, versions] of [...desired].sort(([a], [b]) => a.localeCompare(b))) {
+		lines.push(`${name}@${[...versions].sort(compareVersions).join(" || ")}`);
+	}
+
+	const problems = [];
+	if (missing.size > 0) {
+		const count = [...missing.values()].reduce((sum, versions) => sum + versions.size, 0);
+		problems.push(`${count} lockfile ${count === 1 ? "entry is" : "entries are"} inside the release-age window and not exempted`);
+		for (const [name, versions] of missing) {
+			for (const [version, publishedAt] of versions) {
+				problems.push(`  ${name}@${version}  (published ${publishedAt})`);
+			}
+		}
+	}
+	if (unresolved.length > 0) {
+		problems.push(
+			`${unresolved.length} exemption ${unresolved.length === 1 ? "names a version" : "versions"} the lockfile no longer resolves`,
+		);
+		for (const { name, version } of unresolved) {
+			problems.push(`  ${name}@${version}`);
+		}
+	}
+
+	console.error(`check-age-gate: ${repoName}: ${problems.join("\n")}`);
+	console.error("");
+	console.error(
+		"Write exactly this under `minimumReleaseAgeExclude:` in pnpm-workspace.yaml.",
+	);
+	console.error(
+		"One entry per package: pnpm collapses several entries for the same package to",
+	);
+	console.error("the first one, so a second line for a package is ignored.");
+	console.error("");
+	const block = ["minimumReleaseAgeExclude:", ...lines.map((line) => `  - ${line}`)];
+	console.error(block.join("\n"));
+	if (lines.length === 0) {
+		console.error("");
+		console.error("(no exemptions are needed: remove the `minimumReleaseAgeExclude:` key)");
+	}
+	process.exit(EXIT_MISMATCH);
+}
+
+// --- helpers ---------------------------------------------------------------
+
+function runGate(repoDir) {
+	// pnpm records a passing verification in its metadata cache and then answers
+	// "Already up to date" without checking the policies again -- `install` alone
+	// in a warm repo never re-verifies (and --no-trust-lockfile does not override
+	// that on 11.5.2). A throwaway cache dir makes every run a cold one, so the
+	// gate is really evaluated instead of recalled.
+	const cacheDir = mkdtempSync(path.join(tmpdir(), "check-age-gate-"));
+	const { command, args, shell } = pnpmInstallCommand({
+		platform: process.platform,
+		cacheDir,
+	});
+	try {
+		const result = spawnSync(command, args, {
+			cwd: repoDir,
+			encoding: "utf8",
+			maxBuffer: 64 * 1024 * 1024,
+			// Node only runs a .cmd shim through a shell (Windows; see above)
+			shell,
+			// a TTY-less pnpm prompts before destructive steps; CI mode does not
+			env: { ...process.env, CI: "true" },
+		});
 		if (result.error) {
 			return { unusable: true, output: String(result.error.message ?? result.error) };
 		}
@@ -385,4 +407,13 @@ function indent(text, prefix) {
 		.split("\n")
 		.map((line) => `${prefix}${line}`)
 		.join("\n");
+}
+
+// Importing this file (the unit test for pnpmInstallCommand) must not run the
+// check: match the entry point by name rather than comparing resolved paths, so
+// Windows drive letters, symlinks and `node scripts/...` from any cwd all agree.
+const invokedDirectly = /check-age-gate\.mjs$/.test(process.argv[1] ?? "");
+
+if (invokedDirectly) {
+	main();
 }

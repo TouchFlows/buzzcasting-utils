@@ -22,6 +22,6 @@ permissions:
 jobs:
   watch:
     name: scheduled run watch
-    uses: TouchFlows/buzzcasting-storage/.github/workflows/scheduled-run-watch.yml@01eaf3df506d7ce17eb7ad9f3cdbe03e1df25782
+    uses: TouchFlows/buzzcasting-storage/.github/workflows/scheduled-run-watch.yml@10e39cff14dbf2a62f75f1f2f07f7894eeb94a6f
     with:
-      guard-ref: 01eaf3df506d7ce17eb7ad9f3cdbe03e1df25782
+      guard-ref: 10e39cff14dbf2a62f75f1f2f07f7894eeb94a6f
