@@ -32,4 +32,10 @@ export default defineConfig({
   // at dist/index.d.ts; vite-plugin-dts 5 no longer bundles them into a single
   // file (the old `rollupTypes` option is gone), so the entry is not renamed.
   plugins: [dts()],
+  test: {
+    // scripts/check-age-gate.unit.mjs is the canonical copy of the age gate's
+    // test, vendored byte-for-byte and run here so this copy cannot rot.
+    include: ["test/**/*.test.ts", "scripts/**/*.unit.mjs"],
+    environment: "node",
+  },
 });

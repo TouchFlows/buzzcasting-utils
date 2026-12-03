@@ -16,6 +16,9 @@ export default antfu({
     "README.md",
     "CHANGELOG.md",
     "src/utils/emojis.ts",
+    "scripts/check-pnpm-pin.mjs",
+    "scripts/check-age-gate.mjs",
+    "scripts/check-age-gate.unit.mjs",
   ],
   rules: {
     "style/no-tabs": 0,
