@@ -24,8 +24,11 @@ jobs:
       - run: node scripts/check-pnpm-pin.mjs
 
       # fails when this copy has drifted from buzzcasting-storage's canonical
-      # script (fetched over https; storage is public, so no token is needed)
+      # script, and when the two cannot be compared at all
       - run: node scripts/check-pnpm-pin.mjs --copies
+        env:
+          # lifts the anonymous rate limit on the contents API
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v7
         with:

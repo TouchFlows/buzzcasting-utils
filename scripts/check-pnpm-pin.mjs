@@ -25,10 +25,12 @@
  *
  * Exit codes:
  *   0  no workflow passes a version to pnpm/action-setup (--copies: the copy
- *      matches the canonical file, or the canonical file could not be fetched)
+ *      matches the canonical file)
  *   1  a workflow passes `version:` to pnpm/action-setup (--copies: this copy
  *      has drifted from the canonical file)
- *   2  the check could not run (no package.json, no pnpm packageManager)
+ *   2  the check could not run (no package.json, no pnpm packageManager, or
+ *      --copies could not fetch the canonical file: an unverified copy is not
+ *      a passing copy)
  *
  * This file is copied into every pnpm repo; buzzcasting-storage/scripts holds
  * the canonical version. `--copies` fetches that canonical file over https
@@ -60,8 +62,11 @@ const WORKFLOW_DIR = path.join(".github", "workflows");
 // used rather than raw.githubusercontent because that one is served through a
 // CDN that keeps serving the previous main for minutes -- right after a rollout
 // it would report every copy as drifted.
+// CHECK_PNPM_PIN_API overrides it in the unit test, which points it at a dead
+// port to hold the "cannot fetch" behaviour.
 const CANONICAL_API
-	= "https://api.github.com/repos/TouchFlows/buzzcasting-storage/contents/scripts/check-pnpm-pin.mjs?ref=main";
+	= process.env.CHECK_PNPM_PIN_API
+		?? "https://api.github.com/repos/TouchFlows/buzzcasting-storage/contents/scripts/check-pnpm-pin.mjs?ref=main";
 const CANONICAL_URL
 	= "https://github.com/TouchFlows/buzzcasting-storage/blob/main/scripts/check-pnpm-pin.mjs";
 
@@ -220,26 +225,37 @@ async function checkCopies() {
 
 	const mine = scriptDigest(readFileSync(localPath, "utf8"));
 	let canonical = null;
+	let lastError = null;
 	for (let attempt = 1; attempt <= 3; attempt += 1) {
 		try {
 			canonical = scriptDigest(await fetchCanonical());
+			lastError = null;
 		} catch (error) {
-			// A network outage must not block a push, but it must not pass
-			// silently either: the message says the copy was not compared.
-			console.error(
-				`check-pnpm-pin: ${repoName}: could not fetch ${CANONICAL_URL} (${error.message}); copy not compared`,
-			);
-			process.exit(EXIT_OK);
+			canonical = null;
+			lastError = error;
 		}
 		if (canonical === mine) {
 			break;
 		}
-		// For a few seconds after a push the contents API can still answer with
-		// the previous main, which would read as drift on the repo that just
-		// pushed; a real difference survives all three attempts.
+		// The fetch can fail on a blip, and for a few seconds after a push the
+		// contents API can still answer with the previous main, which would read
+		// as drift on the repo that just pushed. Both survive further attempts.
 		if (attempt < 3) {
 			await new Promise((resolve) => setTimeout(resolve, 2_000));
 		}
+	}
+
+	if (canonical === null) {
+		// A copy nobody compared is not a copy that matches: fail rather than
+		// report a check that did not happen. CI passes GITHUB_TOKEN so this
+		// stays reachable instead of hitting the anonymous rate limit.
+		console.error(
+			`check-pnpm-pin: ${repoName}: could not fetch ${CANONICAL_URL} (${lastError?.message ?? "no response"})`,
+		);
+		console.error(
+			"this copy was not compared with the canonical script, so the check fails",
+		);
+		process.exit(EXIT_UNUSABLE);
 	}
 
 	if (canonical === mine) {
