@@ -13,11 +13,16 @@
  *   - entries are never dropped on their own, so a stale exemption keeps a
  *     release-age hole open long after its version left the lockfile.
  *
- * This asks pnpm itself which lockfile entries fail the gate (no policy is
+ * This asks pnpm itself which lockfile entries fail the gate (no age policy is
  * re-implemented here, and `--lockfile-only` means no node_modules work), then
  * compares that against pnpm-workspace.yaml. When they disagree it prints the
  * exact block to write and exits 1. The verification runs against a throwaway
  * pnpm cache dir, because a warm cache lets pnpm skip the policy check.
+ *
+ * It refuses to run (exit 2) unless the workspace states a positive
+ * `minimumReleaseAge`: with the window off -- `0`, or absent on a pnpm older
+ * than 11 that defaults it to 0 -- pnpm rejects nothing and the comparison
+ * below would pass vacuously.
  *
  * Usage:
  *   node scripts/check-age-gate.mjs [repoDir]
@@ -25,7 +30,8 @@
  * Exit codes:
  *   0  every entry inside the release-age window is exempted, nothing stale
  *   1  the workspace file and the lockfile disagree (fix printed)
- *   2  the check could not run (no pnpm, no workspace file, stale lockfile)
+ *   2  the check could not run (no pnpm, no workspace file, stale lockfile,
+ *      no positive minimumReleaseAge)
  *
  * This file is copied into every pnpm repo; buzzcasting-storage/scripts holds
  * the canonical version. Keep the copies in step: the logic is identical, and
@@ -76,6 +82,34 @@ export function pnpmInstallCommand({ platform, cacheDir }) {
 	};
 }
 
+/**
+ * The release-age window the workspace asks pnpm for, in minutes. pnpm 11 and
+ * later default it to 1440, but an explicit `minimumReleaseAge: 0` switches the
+ * policy off, and a pnpm older than 11 treats an absent setting as 0. Either
+ * way pnpm rejects nothing and the comparison below passes vacuously, so the
+ * gate requires the workspace file to state a positive window itself.
+ * Exported so a unit test can cover those cases without spawning pnpm.
+ *
+ * @param {string} yaml contents of pnpm-workspace.yaml
+ * @returns {{ ok: boolean, minutes: number, problem: string | null }} whether the
+ *   window is positive, its value in minutes, and what is wrong when it is not
+ */
+export function releaseAgePolicy(yaml) {
+	const line = yaml.split(/\r?\n/).find((raw) => /^minimumReleaseAge\s*:/.test(raw));
+	if (line === undefined) {
+		return { ok: false, minutes: 0, problem: "sets no minimumReleaseAge" };
+	}
+	const value = unquote(line.slice(line.indexOf(":") + 1).replace(/\s+#.*$/, "").trim());
+	const minutes = Number(value);
+	if (value === "") {
+		return { ok: false, minutes: 0, problem: "sets minimumReleaseAge to an empty value" };
+	}
+	if (!Number.isFinite(minutes) || minutes <= 0) {
+		return { ok: false, minutes: 0, problem: `sets minimumReleaseAge to \`${value}\`` };
+	}
+	return { ok: true, minutes, problem: null };
+}
+
 function main() {
 	const repoDir = path.resolve(process.argv[2] ?? process.cwd());
 	const workspaceFile = path.join(repoDir, "pnpm-workspace.yaml");
@@ -89,7 +123,17 @@ function main() {
 		process.exit(EXIT_UNUSABLE);
 	}
 
-	const entries = readExcludeEntries(readFileSync(workspaceFile, "utf8"));
+	const workspace = readFileSync(workspaceFile, "utf8");
+	const policy = releaseAgePolicy(workspace);
+	if (!policy.ok) {
+		console.error(
+			`check-age-gate: ${repoName}: pnpm-workspace.yaml ${policy.problem}; a positive minimumReleaseAge is required, otherwise pnpm rejects nothing and this gate passes vacuously`,
+		);
+		console.error("Set `minimumReleaseAge: 1440` (minutes) at the top level of pnpm-workspace.yaml.");
+		process.exit(EXIT_UNUSABLE);
+	}
+
+	const entries = readExcludeEntries(workspace);
 	const resolved = readResolvedVersions(readFileSync(lockfile, "utf8"));
 	const gate = runGate(repoDir);
 
