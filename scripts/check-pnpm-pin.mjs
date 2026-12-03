@@ -85,8 +85,10 @@ const CANONICAL_REPO = "TouchFlows/buzzcasting-storage";
 const COPY_TOKEN = "$" + "{{ github.token }}";
 
 // Copied into every pnpm repo, byte-for-byte. Each repo's eslint ignores them,
-// so no formatter rewrites a copy and a byte digest is enough.
-const SHARED_FILES = [
+// so no formatter rewrites a copy and a byte digest is enough. Exported because
+// the sibling check and both tests read this same list: a second copy would
+// drift from this one and quietly stop comparing a file.
+export const SHARED_FILES = [
 	"scripts/check-pnpm-pin.mjs",
 	"scripts/check-age-gate.mjs",
 	"scripts/check-age-gate.unit.mjs",
