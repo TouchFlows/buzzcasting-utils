@@ -42,6 +42,9 @@ const EXIT_OK = 0;
 const EXIT_MISMATCH = 1;
 const EXIT_UNUSABLE = 2;
 
+// Displayed to a human, so it is built with forward slashes on every platform:
+// path.join would print a Windows checkout's `.github\\workflows\\test.yml`.
+const WORKFLOW_PREFIX = ".github/workflows";
 const WORKFLOW_DIR = path.join(".github", "workflows");
 
 /**
@@ -164,7 +167,7 @@ function main() {
 		`check-pnpm-pin: ${repoName}: ${mismatches.length} pnpm/action-setup ${mismatches.length === 1 ? "pin disagrees" : "pins disagree"} with package.json`,
 	);
 	for (const { name, line, raw } of mismatches) {
-		console.error(`  ${WORKFLOW_DIR}/${name}:${line}  version: ${raw}  (package.json pins pnpm@${expected})`);
+		console.error(`  ${WORKFLOW_PREFIX}/${name}:${line}  version: ${raw}  (package.json pins pnpm@${expected})`);
 	}
 	console.error("");
 	console.error(
