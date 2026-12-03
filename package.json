@@ -3,7 +3,7 @@
   "type": "module",
   "version": "1.14.8",
   "private": false,
-  "packageManager": "pnpm@11.5.2",
+  "packageManager": "pnpm@12.15.0",
   "author": {
     "name": "Mark Tamis, TouchFlows SAS",
     "email": "mark.tamis@touchflows.com"
