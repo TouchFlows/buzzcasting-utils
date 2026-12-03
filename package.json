@@ -33,6 +33,7 @@
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "check:age-gate": "node scripts/check-age-gate.mjs",
+    "check:pnpm-pin": "node scripts/check-pnpm-pin.mjs",
     "test": "vitest --run",
     "test:watch": "vitest",
     "test:coverage": "vitest --coverage"
