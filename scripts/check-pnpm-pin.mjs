@@ -24,10 +24,12 @@
  *   node scripts/check-pnpm-pin.mjs --copies      this repo's copies against the canonical ones
  *
  * Exit codes:
- *   0  no workflow passes a version to pnpm/action-setup (--copies: every copy
- *      matches the canonical file)
- *   1  a workflow passes `version:` to pnpm/action-setup (--copies: a copy has
- *      drifted from the canonical file)
+ *   0  no workflow passes a version to pnpm/action-setup, every workflow that
+ *      runs the copy check does so before the setup step and with a token, and
+ *      (--copies) every copy matches the canonical file
+ *   1  a workflow passes `version:` to pnpm/action-setup; no workflow runs the
+ *      copy check, or it runs after pnpm/action-setup, or without a token
+ *      (--copies: a copy has drifted from the canonical file)
  *   2  the check could not run (no package.json, no pnpm packageManager, or
  *      --copies could not fetch the canonical file: an unverified copy is not
  *      a passing copy)
@@ -139,6 +141,62 @@ export function pinnedVersions(workflowText) {
 	return pins;
 }
 
+/**
+ * The step that runs the copy check, and whether it passes a token.
+ *
+ * The check only guards a copy if its own step runs, so the step is held to
+ * three things the workflow text can prove: it exists, it carries a token, and
+ * it sits before `pnpm/action-setup` (so a bad pin fails before the setup does).
+ * A fork pull request gets no `secrets`, which is why the token has to be
+ * `${{ github.token }}`: an empty one leaves the step anonymous, and the
+ * anonymous limit answers 403, which the fail-closed check reports as red.
+ *
+ * @param {string} workflowText
+ * @returns {{ line: number, token: boolean } | null} the 1-based line of the
+ *   step's `run:` and whether a `GITHUB_TOKEN` sits inside that step, or null
+ *   when this workflow does not run the check
+ */
+export function copyStep(workflowText) {
+	const lines = workflowText.split(/\r?\n/);
+	for (let i = 0; i < lines.length; i += 1) {
+		const run = /^([ \t]*)(?:-[ \t]+)?run:/.exec(lines[i]);
+		const command = run === null ? "" : lines[i].slice(run[0].length);
+		if (run === null || !/check-pnpm-pin\.mjs\b/.test(command) || !/--copies\b/.test(command)) {
+			continue;
+		}
+		const leading = run[1].length;
+		const stepIndent = /^\s*-\s+/.test(lines[i]) ? leading : Math.max(leading - 2, 0);
+		let token = false;
+		for (let j = i + 1; j < lines.length; j += 1) {
+			const line = lines[j];
+			if (line.trim() === "") {
+				continue;
+			}
+			if (/^\s*/.exec(line)[0].length <= stepIndent) {
+				break;
+			}
+			if (/^\s*GITHUB_TOKEN:/.test(line)) {
+				token = true;
+			}
+		}
+		return { line: i + 1, token };
+	}
+	return null;
+}
+
+/**
+ * The 1-based line `pnpm/action-setup` is used on, or null when it is not.
+ *
+ * @param {string} workflowText
+ * @returns {number | null} the 1-based line, or null when the action is not used
+ */
+function actionSetupLine(workflowText) {
+	const index = workflowText
+		.split(/\r?\n/)
+		.findIndex((line) => /^\s*(?:-[ \t]+)?uses:\s*["']?pnpm\/action-setup\b/.test(line));
+	return index === -1 ? null : index + 1;
+}
+
 function normalizePin(value) {
 	const unquoted = value
 		.replace(/\s+#.*$/, "")
@@ -173,15 +231,64 @@ function main() {
 	}
 
 	const pins = [];
+	const problems = [];
 	let checked = 0;
+	let copies = 0;
 	for (const name of readdirSync(workflowDir).sort()) {
 		if (!/\.ya?ml$/.test(name)) {
 			continue;
 		}
 		checked += 1;
-		for (const pin of pinnedVersions(readFileSync(path.join(workflowDir, name), "utf8"))) {
+		const text = readFileSync(path.join(workflowDir, name), "utf8");
+		for (const pin of pinnedVersions(text)) {
 			pins.push({ name, ...pin });
 		}
+		const step = copyStep(text);
+		if (step === null) {
+			continue;
+		}
+		copies += 1;
+		if (!step.token) {
+			problems.push({
+				name,
+				line: step.line,
+				message:
+					"the --copies step passes no GITHUB_TOKEN, so a fork pull request runs it anonymously and the anonymous limit answers 403",
+			});
+		}
+		const setup = actionSetupLine(text);
+		if (setup !== null && setup < step.line) {
+			problems.push({
+				name,
+				line: step.line,
+				message: `the --copies step sits after pnpm/action-setup on line ${setup}, so a bad pin fails from the setup instead`,
+			});
+		}
+	}
+
+	if (copies === 0) {
+		problems.push({
+			name: null,
+			line: null,
+			message:
+				"no workflow runs `node scripts/check-pnpm-pin.mjs --copies`, so nothing compares this repo's copies",
+		});
+	}
+
+	if (problems.length > 0) {
+		console.error(
+			`check-pnpm-pin: ${repoName}: ${problems.length} ${problems.length === 1 ? "workflow problem" : "workflow problems"}`,
+		);
+		for (const { name, line, message } of problems) {
+			const where = name === null ? "every workflow" : `${WORKFLOW_PREFIX}/${name}:${line}`;
+			console.error(`  ${where}  ${message}`);
+		}
+		console.error("");
+		console.error("The copy check only guards a copy if its own step runs: put it in a");
+		console.error("workflow, before pnpm/action-setup, and with");
+		console.error("`GITHUB_TOKEN: $" + "{{ github.token }}` -- a fork pull request gets no");
+		console.error("secrets, and an empty token leaves the step anonymous.");
+		process.exit(EXIT_MISMATCH);
 	}
 
 	if (pins.length === 0) {
