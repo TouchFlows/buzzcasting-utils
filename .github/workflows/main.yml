@@ -27,8 +27,11 @@ jobs:
       # script, and when the two cannot be compared at all
       - run: node scripts/check-pnpm-pin.mjs --copies
         env:
-          # lifts the anonymous rate limit on the contents API
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # a fork pull request gets no secrets, so this cannot be
+          # secrets.GITHUB_TOKEN: an empty one leaves the step anonymous and the
+          # limit answers 403; github.token is there for forks too, read-only,
+          # which is all reading a public repo needs
+          GITHUB_TOKEN: ${{ github.token }}
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v7
         with:
