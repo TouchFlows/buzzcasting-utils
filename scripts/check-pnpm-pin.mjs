@@ -21,22 +21,25 @@
  *
  * Usage:
  *   node scripts/check-pnpm-pin.mjs [repoDir]     the pin rule above
- *   node scripts/check-pnpm-pin.mjs --copies      this copy against the canonical one
+ *   node scripts/check-pnpm-pin.mjs --copies      this repo's copies against the canonical ones
  *
  * Exit codes:
- *   0  no workflow passes a version to pnpm/action-setup (--copies: the copy
+ *   0  no workflow passes a version to pnpm/action-setup (--copies: every copy
  *      matches the canonical file)
- *   1  a workflow passes `version:` to pnpm/action-setup (--copies: this copy
- *      has drifted from the canonical file)
+ *   1  a workflow passes `version:` to pnpm/action-setup (--copies: a copy has
+ *      drifted from the canonical file)
  *   2  the check could not run (no package.json, no pnpm packageManager, or
  *      --copies could not fetch the canonical file: an unverified copy is not
  *      a passing copy)
  *
  * This file is copied into every pnpm repo; buzzcasting-storage/scripts holds
- * the canonical version. `--copies` fetches that canonical file over https
- * (storage is public, so no token is needed) and fails when the two differ,
+ * the canonical version. `--copies` fetches the canonical files over https
+ * (storage is public, so no token is needed) and fails when a copy differs,
  * which is how a copy that was edited in place, or one a rollout missed, gets
- * caught instead of running quietly out of step.
+ * caught instead of running quietly out of step. It compares this script
+ * byte-for-byte, and scripts/check-age-gate.mjs with that script's unit test on
+ * their code tokens: each repo's eslint formats those two differently, so a
+ * byte comparison would call every copy drifted.
  *
  * The parsing helpers are exported so the unit test can hold them directly; the
  * check only runs when this file is the entry point.
@@ -57,18 +60,27 @@ const EXIT_UNUSABLE = 2;
 const WORKFLOW_PREFIX = ".github/workflows";
 const WORKFLOW_DIR = path.join(".github", "workflows");
 
-// buzzcasting-storage is public, so every copy can fetch the canonical script
+// buzzcasting-storage is public, so every copy can fetch the canonical files
 // and fail when it has drifted from what this repo runs. The contents API is
 // used rather than raw.githubusercontent because that one is served through a
 // CDN that keeps serving the previous main for minutes -- right after a rollout
 // it would report every copy as drifted.
-// CHECK_PNPM_PIN_API overrides it in the unit test, which points it at a dead
-// port to hold the "cannot fetch" behaviour.
-const CANONICAL_API
-	= process.env.CHECK_PNPM_PIN_API
-		?? "https://api.github.com/repos/TouchFlows/buzzcasting-storage/contents/scripts/check-pnpm-pin.mjs?ref=main";
-const CANONICAL_URL
-	= "https://github.com/TouchFlows/buzzcasting-storage/blob/main/scripts/check-pnpm-pin.mjs";
+const CANONICAL_REPO = "TouchFlows/buzzcasting-storage";
+
+// Copied into every pnpm repo. This script stays byte-identical everywhere, so
+// it compares with scriptDigest; the age gate and its unit test follow each
+// repo's eslint formatting (quotes, semicolons, arrow parens), so they compare
+// on tokens with sourceDigest.
+const SHARED_FILES = [
+	{ path: "scripts/check-pnpm-pin.mjs", digest: scriptDigest },
+	{ path: "scripts/check-age-gate.mjs", digest: sourceDigest },
+];
+
+// The age gate's unit test has two shapes: the consumers run
+// scripts/check-age-gate.unit.mjs, storage and utils run
+// test/check-age-gate.test.ts. Whichever this repo carries is compared against
+// storage's copy of that same path.
+const TEST_FILES = ["scripts/check-age-gate.unit.mjs", "test/check-age-gate.test.ts"];
 
 /**
  * The pnpm version `package.json` pins, or null when it pins none.
@@ -218,67 +230,301 @@ export function scriptDigest(text) {
 		.digest("hex");
 }
 
-async function checkCopies() {
-	const self = fileURLToPath(import.meta.url);
-	const localPath = path.join(path.dirname(self), "check-pnpm-pin.mjs");
-	const repoName = path.basename(path.resolve(path.dirname(self), ".."));
+/**
+ * A digest of the code alone: comments, whitespace, quote style, semicolons,
+ * trailing commas and redundant arrow-parameter parens are all dropped first, so
+ * the same logic hashes the same after any repo's eslint has reformatted it.
+ *
+ * The age gate and its unit test are copied into every pnpm repo and formatted
+ * by each repo's own config, so scriptDigest would report every copy as drifted.
+ * A changed identifier, literal, operator or argument still changes this digest,
+ * which is what drift means here.
+ *
+ * @param {string} text
+ * @returns {string} sha256 of the normalized token stream, as hex
+ */
+export function sourceDigest(text) {
+	const tokens = tokenize(text);
+	const kept = [];
+	for (let i = 0; i < tokens.length; i += 1) {
+		if (tokens[i] === ";") {
+			continue;
+		}
+		// a trailing comma is formatting; a comma between two values is not
+		if (tokens[i] === "," && ["}", "]", ")"].includes(tokens[i + 1])) {
+			continue;
+		}
+		kept.push(tokens[i]);
+	}
+	return createHash("sha256")
+		.update(normalizeArrowParens(kept).join(" "))
+		.digest("hex");
+}
 
-	const mine = scriptDigest(readFileSync(localPath, "utf8"));
-	let canonical = null;
-	let lastError = null;
-	for (let attempt = 1; attempt <= 3; attempt += 1) {
-		try {
-			canonical = scriptDigest(await fetchCanonical());
-			lastError = null;
-		} catch (error) {
-			canonical = null;
-			lastError = error;
+/**
+ * The source split into string values, identifiers, numbers and punctuation,
+ * with comments and whitespace removed. Strings keep their decoded value, so
+ * `'a\'b'` and `"a'b"` are the same token.
+ *
+ * @param {string} text
+ * @returns {string[]} the token stream, in source order
+ */
+function tokenize(text) {
+	const tokens = [];
+	let i = text.startsWith("#!") ? (text.indexOf("\n") + 1 || text.length) : 0;
+	while (i < text.length) {
+		const next = lexOne(text, i, tokens);
+		i = next > i ? next : i + 1;
+	}
+	return tokens;
+}
+
+/**
+ * Consume one token at `i`, pushing it, and return the index after it.
+ * Whitespace and comments are skipped first, so a caller can loop on it.
+ *
+ * @param {string} text
+ * @param {number} i
+ * @param {string[]} tokens
+ * @returns {number} the index after the token
+ */
+function lexOne(text, i, tokens) {
+	while (i < text.length) {
+		const ch = text[i];
+		if (/\s/.test(ch)) {
+			i += 1;
+			continue;
 		}
-		if (canonical === mine) {
-			break;
+		if (ch === "/" && text[i + 1] === "/") {
+			const end = text.indexOf("\n", i);
+			i = end === -1 ? text.length : end;
+			continue;
 		}
-		// The fetch can fail on a blip, and for a few seconds after a push the
-		// contents API can still answer with the previous main, which would read
-		// as drift on the repo that just pushed. Both survive further attempts.
-		if (attempt < 3) {
-			await new Promise((resolve) => setTimeout(resolve, 2_000));
+		if (ch === "/" && text[i + 1] === "*") {
+			const end = text.indexOf("*/", i + 2);
+			i = end === -1 ? text.length : end + 2;
+			continue;
+		}
+		if (ch === "'" || ch === "\"") {
+			const { value, next } = readQuoted(text, i);
+			tokens.push(JSON.stringify(value));
+			return next;
+		}
+		if (ch === "`") {
+			return readTemplate(text, i, tokens);
+		}
+		if (/[A-Z_$]/i.test(ch)) {
+			let end = i + 1;
+			while (end < text.length && /[\w$]/.test(text[end])) {
+				end += 1;
+			}
+			tokens.push(text.slice(i, end));
+			return end;
+		}
+		if (/\d/.test(ch)) {
+			let end = i + 1;
+			while (end < text.length && /[\w.]/.test(text[end])) {
+				end += 1;
+			}
+			tokens.push(text.slice(i, end));
+			return end;
+		}
+		tokens.push(ch);
+		return i + 1;
+	}
+	return i;
+}
+
+function readQuoted(text, start) {
+	const quote = text[start];
+	const escapes = { 0: "\0", b: "\b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v" };
+	let value = "";
+	let i = start + 1;
+	while (i < text.length) {
+		const ch = text[i];
+		if (ch === "\\") {
+			value += escapes[text[i + 1]] ?? text[i + 1];
+			i += 2;
+			continue;
+		}
+		if (ch === quote) {
+			return { value, next: i + 1 };
+		}
+		value += ch;
+		i += 1;
+	}
+	return { value, next: text.length };
+}
+
+// A template literal becomes its literal chunks plus the tokens of each
+// `${...}` expression, so a string inside an interpolation compares like any
+// other code instead of keeping whichever quote style the repo's eslint picked.
+function readTemplate(text, start, tokens) {
+	let chunk = "";
+	let i = start + 1;
+	while (i < text.length) {
+		if (text[i] === "\\") {
+			chunk += text.slice(i, i + 2);
+			i += 2;
+			continue;
+		}
+		if (text[i] === "`") {
+			tokens.push(JSON.stringify(chunk));
+			return i + 1;
+		}
+		if (text[i] === "$" && text[i + 1] === "{") {
+			tokens.push(JSON.stringify(chunk));
+			tokens.push("${");
+			chunk = "";
+			i = lexInterpolation(text, i + 2, tokens);
+			continue;
+		}
+		chunk += text[i];
+		i += 1;
+	}
+	tokens.push(JSON.stringify(chunk));
+	return text.length;
+}
+
+// Lex one `${...}` expression up to its matching closing brace, which stays in
+// the stream as the interpolation's closing brace.
+function lexInterpolation(text, start, tokens) {
+	let depth = 0;
+	let i = start;
+	while (i < text.length) {
+		const before = tokens.length;
+		i = lexOne(text, i, tokens);
+		for (let k = before; k < tokens.length; k += 1) {
+			if (tokens[k] === "{") {
+				depth += 1;
+			}
+		}
+		if (tokens.length > before && tokens.at(-1) === "}") {
+			if (depth === 0) {
+				return i;
+			}
+			depth -= 1;
 		}
 	}
+	return text.length;
+}
 
-	if (canonical === null) {
-		// A copy nobody compared is not a copy that matches: fail rather than
-		// report a check that did not happen. CI passes GITHUB_TOKEN so this
-		// stays reachable instead of hitting the anonymous rate limit.
-		console.error(
-			`check-pnpm-pin: ${repoName}: could not fetch ${CANONICAL_URL} (${lastError?.message ?? "no response"})`,
-		);
-		console.error(
-			"this copy was not compared with the canonical script, so the check fails",
-		);
+function normalizeArrowParens(tokens) {
+	const out = [];
+	for (let i = 0; i < tokens.length; i += 1) {
+		if (
+			tokens[i] === "("
+			&& /^[A-Z_$][\w$]*$/i.test(tokens[i + 1] ?? "")
+			&& tokens[i + 2] === ")"
+			// `=>` is two punctuation tokens here
+			&& tokens[i + 3] === "="
+			&& tokens[i + 4] === ">"
+		) {
+			out.push(tokens[i + 1], "=", ">");
+			i += 4;
+			continue;
+		}
+		out.push(tokens[i]);
+	}
+	return out;
+}
+
+async function checkCopies() {
+	const self = fileURLToPath(import.meta.url);
+	const repoDir = path.resolve(path.dirname(self), "..");
+	const repoName = path.basename(repoDir);
+
+	const files = [...SHARED_FILES];
+	const tests = TEST_FILES.filter((file) => existsSync(path.join(repoDir, file)));
+	if (tests.length === 0) {
+		console.error(`check-pnpm-pin: ${repoName}: has neither ${TEST_FILES.join(" nor ")}`);
+		console.error("the age gate's unit test was not compared, so the check fails");
+		process.exit(EXIT_UNUSABLE);
+	}
+	for (const file of tests) {
+		files.push({ path: file, digest: sourceDigest });
+	}
+
+	const results = [];
+	for (const file of files) {
+		const mine = file.digest(readFileSync(path.join(repoDir, file.path), "utf8"));
+		let canonical = null;
+		let lastError = null;
+		for (let attempt = 1; attempt <= 3; attempt += 1) {
+			try {
+				canonical = file.digest(await fetchCanonical(canonicalApi(file.path)));
+				lastError = null;
+			} catch (error) {
+				canonical = null;
+				lastError = error;
+			}
+			if (canonical === mine) {
+				break;
+			}
+			// The fetch can fail on a blip, and for a few seconds after a push the
+			// contents API can still answer with the previous main, which would read
+			// as drift on the repo that just pushed. Both survive further attempts,
+			// but a refused connection gets a short wait instead of the full window.
+			if (attempt < 3) {
+				await new Promise((resolve) => setTimeout(resolve, lastError ? 250 : 2_000));
+			}
+		}
+		results.push({ file, mine, canonical, lastError });
+	}
+
+	// A copy nobody compared is not a copy that matches: fail rather than report
+	// a check that did not happen. CI passes GITHUB_TOKEN so this stays reachable
+	// instead of hitting the anonymous rate limit.
+	const unverified = results.filter((result) => result.canonical === null);
+	if (unverified.length > 0) {
+		for (const { file, lastError } of unverified) {
+			console.error(
+				`check-pnpm-pin: ${repoName}: could not fetch ${canonicalUrl(file.path)} (${lastError?.message ?? "no response"})`,
+			);
+			console.error(
+				`  ${file.path} was not compared with the canonical file, so the check fails`,
+			);
+		}
 		process.exit(EXIT_UNUSABLE);
 	}
 
-	if (canonical === mine) {
+	const drifted = results.filter((result) => result.canonical !== result.mine);
+	if (drifted.length === 0) {
 		console.log(
-			`check-pnpm-pin: ${repoName}: ok (this copy matches buzzcasting-storage@main, ${canonical.slice(0, 12)})`,
+			`check-pnpm-pin: ${repoName}: ok (${results.length} ${results.length === 1 ? "copy matches" : "copies match"} buzzcasting-storage@main)`,
 		);
 		process.exit(EXIT_OK);
 	}
 
-	console.error(`check-pnpm-pin: ${repoName}: this copy has drifted from the canonical script`);
-	console.error(`  here            ${mine.slice(0, 12)}  scripts/check-pnpm-pin.mjs`);
-	console.error(`  canonical       ${canonical.slice(0, 12)}  ${CANONICAL_URL}`);
+	console.error(
+		`check-pnpm-pin: ${repoName}: ${drifted.length} ${drifted.length === 1 ? "copy has" : "copies have"} drifted from the canonical files`,
+	);
+	for (const { file, mine, canonical } of drifted) {
+		console.error(`  here            ${mine.slice(0, 12)}  ${file.path}`);
+		console.error(`  canonical       ${canonical.slice(0, 12)}  ${canonicalUrl(file.path)}`);
+	}
 	console.error("");
-	console.error("Copy buzzcasting-storage's scripts/check-pnpm-pin.mjs over this one;");
-	console.error("the canonical copy is the only place the logic is edited.");
+	console.error("Copy buzzcasting-storage's version of each file over this one;");
+	console.error("the canonical copies are the only place the logic is edited.");
 	process.exit(EXIT_MISMATCH);
+}
+
+// CHECK_PNPM_PIN_API overrides every fetch in the unit test, which points it at
+// a dead port to hold the "cannot fetch" behaviour.
+function canonicalApi(canonicalPath) {
+	const url = `https://api.github.com/repos/${CANONICAL_REPO}/contents/${canonicalPath}?ref=main`;
+	return process.env.CHECK_PNPM_PIN_API ?? url;
+}
+
+function canonicalUrl(canonicalPath) {
+	return `https://github.com/${CANONICAL_REPO}/blob/main/${canonicalPath}`;
 }
 
 // A token lifts the anonymous rate limit; any token can read a public repo, and
 // CI passes the job's own.
-async function fetchCanonical() {
+async function fetchCanonical(url) {
 	const token = process.env.GITHUB_TOKEN ?? process.env.GH_TOKEN;
-	const response = await fetch(CANONICAL_API, {
+	const response = await fetch(url, {
 		signal: AbortSignal.timeout(10_000),
 		headers: {
 			"accept": "application/vnd.github.raw",
