@@ -22,6 +22,7 @@
  * Usage:
  *   node scripts/check-pnpm-pin.mjs [repoDir]     the pin rule above
  *   node scripts/check-pnpm-pin.mjs --copies      this repo's copies against the canonical ones
+ *   node scripts/check-pnpm-pin.mjs --sync        write the canonical copies over this repo's
  *
  * Exit codes:
  *   0  no workflow passes a version to pnpm/action-setup, every workflow that
@@ -42,16 +43,22 @@
  * byte-for-byte, which is why each repo's eslint ignores the shared scripts:
  * a formatter would make identical code look different.
  *
- * Usage: --copies [repoDir] checks that repo (default: this one), and
+ * Usage: --copies [repoDir] checks that repo (default: this one), and --sync
+ * [repoDir] writes the canonical files over that repo's copies, so fixing drift
+ * is one command rather than copying three files into six repositories by hand.
+ * --sync exits 1 when it wrote something, so a CI step can tell a red run to run
+ * it. It refuses to run in buzzcasting-storage itself: the canonical files are
+ * edited there, and syncing would overwrite those edits with the published ones.
+ *
  * CHECK_PNPM_PIN_CANONICAL_DIR points at a local directory of canonical files
- * instead of fetching them, which is how the drift path is tested.
+ * instead of fetching them, which is how the drift and sync paths are tested.
  *
  * The parsing helpers are exported so the unit test can hold them directly; the
  * check only runs when this file is the entry point.
  */
 
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -408,8 +415,51 @@ async function checkCopies() {
 		console.error(`  canonical       ${canonical.slice(0, 12)}  ${canonicalUrl(file)}`);
 	}
 	console.error("");
-	console.error("Copy buzzcasting-storage's version of each file over this one;");
-	console.error("the canonical copies are the only place the logic is edited.");
+	console.error("Run `node scripts/check-pnpm-pin.mjs --sync` here to write the canonical copies");
+	console.error("over this one; they are the only place the logic is edited.");
+	process.exit(EXIT_MISMATCH);
+}
+
+// Writing the canonical copies over a repo's, for --sync.
+async function syncCopies() {
+	const self = fileURLToPath(import.meta.url);
+	// the repo can follow --sync, so take the first argument that is not a flag
+	const arg = process.argv.slice(2).find((value) => !value.startsWith("--"));
+	const repoDir = arg ? path.resolve(arg) : path.resolve(path.dirname(self), "..");
+	const repoName = path.basename(repoDir);
+
+	if (repoName === CANONICAL_REPO.split("/")[1]) {
+		console.error(`check-pnpm-pin: ${repoName} holds the canonical files; edit them there and sync the copies`);
+		process.exit(EXIT_UNUSABLE);
+	}
+
+	let updated = 0;
+	for (const file of SHARED_FILES) {
+		let canonical;
+		try {
+			canonical = await readCanonical(file);
+		} catch (error) {
+			console.error(`check-pnpm-pin: ${repoName}: could not fetch ${canonicalUrl(file)} (${error?.message ?? "no response"})`);
+			console.error(`  ${file} was not written, so the sync is incomplete`);
+			console.error("  set GITHUB_TOKEN (any token reads the public canonical repo) and retry");
+			process.exit(EXIT_UNUSABLE);
+		}
+		const local = path.join(repoDir, file);
+		if (existsSync(local) && readFileSync(local, "utf8") === canonical) {
+			continue;
+		}
+		mkdirSync(path.dirname(local), { recursive: true });
+		writeFileSync(local, canonical);
+		console.log(`check-pnpm-pin: ${repoName}: updated ${file}`);
+		updated += 1;
+	}
+
+	if (updated === 0) {
+		console.log(`check-pnpm-pin: ${repoName}: already has the canonical files`);
+		process.exit(EXIT_OK);
+	}
+	console.error(`check-pnpm-pin: ${repoName}: wrote ${updated} ${updated === 1 ? "file" : "files"}; review and commit them`);
+	// 1, not 0: a CI step that ran --sync to repair a repo has to notice.
 	process.exit(EXIT_MISMATCH);
 }
 
@@ -455,7 +505,9 @@ async function fetchCanonical(url) {
 const invokedDirectly = /check-pnpm-pin\.mjs$/.test(process.argv[1] ?? "");
 
 if (invokedDirectly) {
-	if (process.argv.includes("--copies")) {
+	if (process.argv.includes("--sync")) {
+		await syncCopies();
+	} else if (process.argv.includes("--copies")) {
 		await checkCopies();
 	} else {
 		main();
