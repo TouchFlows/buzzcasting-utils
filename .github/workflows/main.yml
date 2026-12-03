@@ -18,9 +18,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # fails before the pnpm setup step when a workflow's pnpm/action-setup
-      # version disagrees with package.json's packageManager (that setup step
-      # would otherwise die with "Multiple versions of pnpm specified")
+      # fails when a workflow passes a version to pnpm/action-setup instead of
+      # letting it read packageManager; a stale pin would otherwise kill that
+      # setup step with "Multiple versions of pnpm specified" before any test
       - run: node scripts/check-pnpm-pin.mjs
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v7

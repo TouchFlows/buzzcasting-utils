@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
- * check-pnpm-pin.mjs - keep pnpm/action-setup in step with package.json.
+ * check-pnpm-pin.mjs - keep the pnpm version in one place: package.json.
  *
- * `pnpm/action-setup` reads the pnpm version from `package.json`'s
- * `packageManager` field, and refuses to run at all when a workflow also pins a
- * `version:` that disagrees with it:
+ * `pnpm/action-setup` takes the pnpm version from `package.json`'s
+ * `packageManager` field. A workflow that also passes `version:` duplicates
+ * that, and when the two disagree the action refuses to run at all:
  *
  *     Error: Multiple versions of pnpm specified:
  *       - version 11.5.2 in the GitHub Action config with the key "version"
@@ -13,18 +13,18 @@
  * That happens inside the setup step, before any build or test runs, so bumping
  * `packageManager` turns every workflow in the repo red without touching a line
  * of code -- and the message never mentions the workflow file, so the cause is
- * easy to miss. This compares the two and exits 1 naming each offending step.
+ * easy to miss. Even a pin that currently matches invites that failure on the
+ * next bump, so this exits 1 on any `version:` passed to the action and names
+ * each offending step.
  *
- * A workflow with no `version:` key is the intended shape (the action reads
- * `packageManager`); one that pins the same version is redundant but consistent
- * and passes.
+ * A workflow with no `version:` key is the only accepted shape.
  *
  * Usage:
  *   node scripts/check-pnpm-pin.mjs [repoDir]
  *
  * Exit codes:
  *   0  no workflow pins a version, or every pin matches packageManager
- *   1  a workflow pins a version that disagrees with packageManager
+ *   1  a workflow passes `version:` to pnpm/action-setup
  *   2  the check could not run (no package.json, no pnpm packageManager)
  *
  * This file is copied into every pnpm repo; buzzcasting-storage/scripts holds
@@ -141,43 +141,44 @@ function main() {
 		process.exit(EXIT_OK);
 	}
 
-	const mismatches = [];
+	const pins = [];
 	let checked = 0;
 	for (const name of readdirSync(workflowDir).sort()) {
 		if (!/\.ya?ml$/.test(name)) {
 			continue;
 		}
-		const text = readFileSync(path.join(workflowDir, name), "utf8");
 		checked += 1;
-		for (const pin of pinnedVersions(text)) {
-			if (pin.version !== expected) {
-				mismatches.push({ name, ...pin });
-			}
+		for (const pin of pinnedVersions(readFileSync(path.join(workflowDir, name), "utf8"))) {
+			pins.push({ name, ...pin });
 		}
 	}
 
-	if (mismatches.length === 0) {
+	if (pins.length === 0) {
 		console.log(
-			`check-pnpm-pin: ${repoName}: ok (${checked} ${checked === 1 ? "workflow agrees" : "workflows agree"} with pnpm@${expected})`,
+			`check-pnpm-pin: ${repoName}: ok (${checked} ${checked === 1 ? "workflow passes" : "workflows pass"} no version, so the action reads pnpm@${expected})`,
 		);
 		process.exit(EXIT_OK);
 	}
 
 	console.error(
-		`check-pnpm-pin: ${repoName}: ${mismatches.length} pnpm/action-setup ${mismatches.length === 1 ? "pin disagrees" : "pins disagree"} with package.json`,
+		`check-pnpm-pin: ${repoName}: ${pins.length} pnpm/action-setup ${pins.length === 1 ? "step passes" : "steps pass"} a version`,
 	);
-	for (const { name, line, raw } of mismatches) {
-		console.error(`  ${WORKFLOW_PREFIX}/${name}:${line}  version: ${raw}  (package.json pins pnpm@${expected})`);
+	for (const { name, line, raw } of pins) {
+		console.error(`  ${WORKFLOW_PREFIX}/${name}:${line}  version: ${raw}`);
 	}
 	console.error("");
 	console.error(
-		"pnpm/action-setup refuses to run when its `version:` input and packageManager",
+		"pnpm/action-setup takes its version from package.json's packageManager, so a",
 	);
 	console.error(
-		"disagree, which fails the setup step before any build or test. Remove the",
+		"pinned `version:` duplicates it, and when the two disagree the setup step",
 	);
-	console.error("`version:` key so the action reads packageManager, or pin that same");
-	console.error(`version (${expected}).`);
+	console.error(
+		"fails before any build or test. Delete the `version:` key (and the `with:`",
+	);
+	console.error(
+		`block when it holds nothing else); package.json pins pnpm@${expected}.`,
+	);
 	process.exit(EXIT_MISMATCH);
 }
 
