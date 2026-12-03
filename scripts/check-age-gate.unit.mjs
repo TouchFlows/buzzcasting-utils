@@ -1,3 +1,6 @@
+// The one age-gate test file: the command shape pnpm is spawned with, the
+// release-age window a workspace has to state, and the refusal to run without
+// one. Copied byte-for-byte into every pnpm repo; edit it here only.
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
