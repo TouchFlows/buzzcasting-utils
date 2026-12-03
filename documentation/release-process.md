@@ -48,7 +48,9 @@ It asks pnpm's own verifier which lockfile entries are inside the release-age wi
 
 The check runs pnpm against a throwaway `cacheDir`, because a warm pnpm cache lets `install` answer "Already up to date" and skip the policy check entirely.
 
-**One entry per package, never two lines.** pnpm's lockfile verifier collapses several `name@version` entries for the same package to the **first** one, so an appended second line is ignored and the gate still fails while `pnpm config list` shows every entry. Measured on 2026-11-26 with `buzzcasting-utils@1.14.3`: listing `1.14.2` and `1.14.3` as two lines failed with the violation; a single `buzzcasting-utils@1.14.2 || 1.14.3` entry passed. pnpm 11.5.2 itself appends that second line if you let it write the entry; 11.22.0 and later merge the two into one union instead, which is why the check refuses both versions sitting on separate lines.
+**One entry per package, never two lines.** pnpm's lockfile verifier collapses several `name@version` entries for the same package to the **first** one, so an appended second line is ignored and the gate still fails while `pnpm config list` shows every entry. Measured on 2026-11-26 with `buzzcasting-utils@1.14.3`: listing `1.14.2` and `1.14.3` as two lines failed with the violation; a single `buzzcasting-utils@1.14.2 || 1.14.3` entry passed. pnpm 12.15.0, which every consumer now runs, merges the two into one `a || b` union when it writes the entry itself (the older 11.5.2 appended a second line instead), which is why the check refuses both versions sitting on separate lines.
+
+**Stale entries now drop themselves.** Every consumer sets `minimumReleaseAgeExcludePrune: true` in `pnpm-workspace.yaml`, and pnpm 12.15.0 reads it on a resolving install: an exemption whose version the lockfile no longer resolves is removed from the list instead of waiting for a hand edit. So a bump no longer has to be followed by deleting the old entry, and the check's stale-exemption failure is the safety net for a repo whose install has not run yet rather than the normal way entries disappear.
 
 ```yaml
 # what the check prints, and what belongs in pnpm-workspace.yaml:
@@ -58,7 +60,7 @@ minimumReleaseAgeExclude:
 #   - buzzcasting-utils@1.14.4 || 1.14.6
 ```
 
-- The exemption is **temporary**: once the version is a day old it passes on its own, and the next bump removes it from the lockfile, at which point the check reports it as stale rather than letting it linger.
+- The exemption is **temporary**: once the version is a day old it passes on its own, and the next bump removes it from the lockfile, at which point `minimumReleaseAgeExcludePrune` drops the entry on that install and the check reports it as stale only if that install has not happened yet.
 - A resolving command writes the entry for you: `pnpm update <pkg>@<version>` (or `pnpm add`) adds it, while a hand-edited `package.json` followed by `install` does not — that install fails verification instead.
 - In a non-TTY shell a `pnpm run` can abort with `ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY`; `CI=true pnpm …` bypasses the prompt (the check sets it itself).
 
