@@ -47,6 +47,9 @@
  * and pushes it, so a shared file is edited here once and carried across by one
  * command.
  *
+ * The `Copies drift` run on storage's main is what proves the copies actually
+ * landed, and a wave waits for that run before it reports success.
+ *
  * Usage: --copies [repoDir] checks that repo (default: this one), and --sync
  * [repoDir] writes the canonical files over that repo's copies, so fixing drift
  * is one command rather than copying three files into six repositories by hand.
