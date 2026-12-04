@@ -45,7 +45,7 @@
  *
  * `node scripts/rollout-copies.mjs` is what runs that `--sync` in each sibling
  * and pushes it, so a shared file is edited here once and carried across by one
- * command.
+ * command. `backup` follows buzzcasting-app's commit instead of making its own.
  *
  * The `Copies drift` run on storage's main is what proves the copies actually
  * landed, and a wave waits for that run before it reports success.
