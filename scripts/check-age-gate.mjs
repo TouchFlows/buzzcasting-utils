@@ -39,9 +39,10 @@
  * only the formatting of this copy follows this repo's eslint config.
  * `node scripts/rollout-copies.mjs` carries an edit across and waits for the
  * `Copies drift` run that proves every copy took it. That run reads the copies
- * through the contents API, whose answer is at most a minute old, and its first
- * passes are seconds apart, so a copy that lands mid-wave is noticed almost at
- * once instead of behind raw.githubusercontent.com's five-minute cache.
+ * through the contents API, whose answer is at most a minute old, and it reads
+ * all five siblings at once and looks every few seconds at first, so a copy that
+ * lands mid-wave is noticed almost at once instead of behind
+ * raw.githubusercontent.com's five-minute cache.
  *
  * The module is importable: importing it only defines pnpmInstallCommand(),
  * which a unit test uses to pin the win32 spawn shape. The check itself runs
