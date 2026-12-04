@@ -1,6 +1,16 @@
 name: Main
 
-on: [push, pull_request]
+# A scratch-branch push needs only the required "secret scan / secret scan"
+# check, which Secret scan produces; this job is the install/lint/build/test.
+# Both the copies wave and push-release-tag.sh park a release commit on a
+# scratch branch, wait for that check, then fast-forward main to the same sha,
+# which used to run this job twice per wave. Main still runs on every main push
+# and on every pull request, so a branch that is pushed without a PR gets this
+# job when the PR opens, not on the push.
+on:
+  push:
+    branches: [main]
+  pull_request:
 
 # A newer push to the same branch makes the run in flight obsolete; without this
 # every push kept its own run (and its own install) until it finished.
