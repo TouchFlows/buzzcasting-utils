@@ -11,7 +11,8 @@
  *     appending a second line is ignored and the gate still fails (pnpm 11.5.2
  *     appends; 11.22.0 and later merge the two into one `a || b` entry);
  *   - entries are never dropped on their own, so a stale exemption keeps a
- *     release-age hole open long after its version left the lockfile.
+ *     release-age hole open long after its version left the lockfile. The
+ *     comparison below reports those as well as missing exemptions.
  *
  * This asks pnpm itself which lockfile entries fail the gate (no age policy is
  * re-implemented here, and `--lockfile-only` means no node_modules work), then
