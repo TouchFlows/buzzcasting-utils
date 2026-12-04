@@ -4,7 +4,8 @@
 // `node scripts/rollout-copies.mjs` to carry it across, because each sibling's
 // `--copies` compares against buzzcasting-storage@main.
 // The `Copies drift` run watches these four scripts, so a copy that lags behind
-// here stays red there until the wave has pushed it everywhere.
+// here stays red there until the wave has pushed it everywhere; a wave that a
+// newer canonical commit lands under re-lands what it wrote before it waits.
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

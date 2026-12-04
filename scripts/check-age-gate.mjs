@@ -37,6 +37,8 @@
  * This file is copied into every pnpm repo; buzzcasting-storage/scripts holds
  * the canonical version. Keep the copies in step: the logic is identical, and
  * only the formatting of this copy follows this repo's eslint config.
+ * `node scripts/rollout-copies.mjs` carries an edit across and waits for the
+ * `Copies drift` run that proves every copy took it.
  *
  * The module is importable: importing it only defines pnpmInstallCommand(),
  * which a unit test uses to pin the win32 spawn shape. The check itself runs
