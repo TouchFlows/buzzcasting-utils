@@ -43,6 +43,10 @@
  * byte-for-byte, which is why each repo's eslint ignores the shared scripts:
  * a formatter would make identical code look different.
  *
+ * `node scripts/rollout-copies.mjs` is what runs that `--sync` in each sibling
+ * and pushes it, so a shared file is edited here once and carried across by one
+ * command.
+ *
  * Usage: --copies [repoDir] checks that repo (default: this one), and --sync
  * [repoDir] writes the canonical files over that repo's copies, so fixing drift
  * is one command rather than copying three files into six repositories by hand.
