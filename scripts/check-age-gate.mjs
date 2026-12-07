@@ -48,9 +48,11 @@
  * app's remote), which starts once those have pushed; its runner spawns each
  * command asynchronously, so those pushes really do run in parallel. utils'
  * copy goes through a scratch branch whose secret scan takes about ten seconds
- * and is polled every five. The wave waits for the drift run afterwards on that
- * same five-second interval, so a run that goes green just after the last push
- * is not left sitting for the rest of a longer one.
+ * and is polled every five. The wave waits for the drift run afterwards from
+ * five seconds, then backs off to ten, twenty and finally thirty, so a run that
+ * goes green just after the last push is not left sitting for the rest of a
+ * longer one, and a run that never goes green costs a couple of dozen
+ * `gh run list` calls instead of one every five seconds for ten minutes.
  *
  * The module is importable: importing it only defines pnpmInstallCommand(),
  * which a unit test uses to pin the win32 spawn shape. The check itself runs
