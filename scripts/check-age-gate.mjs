@@ -48,8 +48,7 @@
  * app's remote), which starts once those have pushed; its runner spawns each
  * command asynchronously, so those pushes really do run in parallel. utils'
  * copy goes through a scratch branch whose secret scan takes about ten seconds
- * and is polled every five. (temporary) this sentence is a marker, so a
- * wave-timing measurement has a shared file to distribute.
+ * and is polled every five.
  *
  * The module is importable: importing it only defines pnpmInstallCommand(),
  * which a unit test uses to pin the win32 spawn shape. The check itself runs
