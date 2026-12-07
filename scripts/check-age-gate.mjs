@@ -43,6 +43,9 @@
  * all five siblings at once and looks every few seconds at first, so a copy that
  * lands mid-wave is noticed almost at once instead of behind
  * raw.githubusercontent.com's five-minute cache.
+ * The wave that carries the edit also starts the checkouts' sync-and-push
+ * steps together, except a checkout that follows another (backup adopts the
+ * app's remote), which starts once those have pushed.
  *
  * The module is importable: importing it only defines pnpmInstallCommand(),
  * which a unit test uses to pin the win32 spawn shape. The check itself runs
