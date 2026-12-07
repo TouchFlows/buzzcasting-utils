@@ -45,8 +45,9 @@
  * raw.githubusercontent.com's five-minute cache.
  * The wave that carries the edit starts the checkouts' sync-and-push steps
  * together, except a checkout that follows another (backup adopts the
- * app's remote), which starts once those have pushed; the plain checkouts'
- * pushes overlap instead of stacking.
+ * app's remote), which starts once those have pushed; a synchronous runner still
+ * runs them one subprocess at a time. utils' copy goes through a scratch branch
+ * whose secret scan takes about ten seconds and is polled every five.
  *
  * The module is importable: importing it only defines pnpmInstallCommand(),
  * which a unit test uses to pin the win32 spawn shape. The check itself runs
