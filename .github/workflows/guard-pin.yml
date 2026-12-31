@@ -13,6 +13,6 @@ on:
 jobs:
   guard-pin:
     name: guard pin
-    uses: TouchFlows/buzzcasting-storage/.github/workflows/guard-pin.yml@10e39cff14dbf2a62f75f1f2f07f7894eeb94a6f
+    uses: TouchFlows/buzzcasting-storage/.github/workflows/guard-pin.yml@d5c3324a23b4706cab3cded8729c334916d8be94
     with:
-      guard-ref: 10e39cff14dbf2a62f75f1f2f07f7894eeb94a6f
+      guard-ref: d5c3324a23b4706cab3cded8729c334916d8be94
